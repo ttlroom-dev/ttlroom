@@ -7,6 +7,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from 'react';
 import {
@@ -3519,6 +3520,22 @@ interface McpPageProps {
   onNavigateHome: (targetEl?: HTMLElement | null) => void;
 }
 
+const PUBLIC_AUDIT_REPO = 'https://github.com/ttlroom-dev/ttlroom';
+
+function PublicAuditLinks({ locale }: { locale: Locale }) {
+  const t = getTranslations(locale);
+  return (
+    <nav className="public-audit" aria-label={t.publicAuditTitle} data-testid="public-audit-links">
+      <strong>{t.publicAuditTitle}</strong>
+      <ul>
+        <li><a href={PUBLIC_AUDIT_REPO} target="_blank" rel="noopener noreferrer">{t.publicAuditRepo}</a></li>
+        <li><a href={`${PUBLIC_AUDIT_REPO}/blob/main/SPEC.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSpec}</a></li>
+        <li><a href={`${PUBLIC_AUDIT_REPO}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSecurity}</a></li>
+      </ul>
+    </nav>
+  );
+}
+
 function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageProps) {
   const t = getTranslations(locale);
   const [activeClient, setActiveClient] = useState<McpClientId>('claude');
@@ -3837,6 +3854,7 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
           </pre>
         )}
       </article>
+      <PublicAuditLinks locale={locale} />
     </section>
   );
 }
@@ -5929,6 +5947,13 @@ export function App() {
     setRoutePathname('/');
   }, [hostSession, replaceActiveHostWatch]);
 
+  const handleMcpLink = (e: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    triggerHaptic('tap', { target: e.currentTarget });
+    navigateToMcp();
+  };
+
   // Emit landing_view once per landing session mount (never on /mcp or active rooms)
   useEffect(() => {
     if (!inMcpPage && !inAnyRoom && !routeRoomId && !landingTrackedRef.current) {
@@ -6747,6 +6772,17 @@ export function App() {
                 </>
               ) : (
                 <>
+                  {hostSession.encryptionMode === 'pq_e2ee' && hostEffectiveStatus !== 'expired' && (
+                    <section className="pq-host-callout" aria-labelledby="pq-host-callout-title" data-testid="host-pq-agent-note">
+                      <h2 id="pq-host-callout-title" ref={hostHeadingRef} tabIndex={-1}>{t.pqHostCalloutTitle}</h2>
+                      <p data-testid="host-pq-ram-note">{t.pqHostCustody}</p>
+                      <p>{t.pqHostAgentNote}</p>
+                      <p>{t.pqHostTwoAgents} <code>ttlroom_create(mode: "pq_e2ee")</code>.</p>
+                      <a href="/mcp" className="btn-pill-ghost" onClick={handleMcpLink} data-testid="host-pq-mcp-link">
+                        {t.pqHostMcpLink}
+                      </a>
+                    </section>
+                  )}
                   {/* Guided 2-Card Agent Handoff — auto-collapses when live messages arrive */}
                   {setupCollapsed ? (
                     <div className="setup-collapsed-bar" data-testid="setup-collapsed-bar">
@@ -6916,17 +6952,8 @@ export function App() {
                             </span>
                           </div>
 
-                          <h2
-                            ref={hostSession.encryptionMode === 'pq_e2ee' ? hostHeadingRef : undefined}
-                            tabIndex={hostSession.encryptionMode === 'pq_e2ee' ? -1 : undefined}
-                            className="card-title"
-                          >
-                            {t.guestCardTitle}
-                          </h2>
+                          <h2 className="card-title">{t.guestCardTitle}</h2>
                           <p className="card-desc">{t.guestCardDesc}</p>
-                          {hostSession.encryptionMode === 'pq_e2ee' && (
-                            <p className="field-hint" data-testid="host-pq-agent-note">{t.pqHostAgentNote}</p>
-                          )}
 
                           {guideOpen && (
                             <div className="guide-inline-hint" data-testid="guide-hint-guest">
@@ -7047,9 +7074,6 @@ export function App() {
                           {!hostPqSession && (
                             <p className="pq-handshake-body">{t.pqAwaitingGuestBody}</p>
                           )}
-                          <p className="field-hint" data-testid="host-pq-ram-note">
-                            {t.pqRamOnlyNote}
-                          </p>
                         </div>
                       </>
                     )}
@@ -7386,14 +7410,7 @@ export function App() {
               <a
                 href="/mcp"
                 className="landing-mcp-link"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-                    return;
-                  }
-                  e.preventDefault();
-                  triggerHaptic('tap', { target: e.currentTarget });
-                  navigateToMcp();
-                }}
+                onClick={handleMcpLink}
                 data-testid="landing-mcp-link"
               >
                 <span>{t.landingMcpPrefix}</span>{' '}
@@ -7405,6 +7422,7 @@ export function App() {
         </main>
 
         <footer className="ttl-footer">
+          {!inMcpPage && !inAnyRoom && !routeRoomId && <PublicAuditLinks locale={locale} />}
           <span>{t.safetyFooter}</span>
           <button
             ref={feedbackOpenBtnRef}

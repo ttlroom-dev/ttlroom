@@ -164,6 +164,10 @@ export interface Translations {
   pqPeerHandshakeActive: string;
   pqThisBrowserConnected: string;
   pqHostAgentNote: string;
+  pqHostCalloutTitle: string;
+  pqHostCustody: string;
+  pqHostTwoAgents: string;
+  pqHostMcpLink: string;
   pqWaitingForHandshake: string;
   pqInviteGateTitle: string;
   pqInviteGateBody: string;
@@ -252,6 +256,10 @@ export interface Translations {
   navMcpAria: string;
   landingMcpPrefix: string;
   landingMcpCommand: string;
+  publicAuditTitle: string;
+  publicAuditRepo: string;
+  publicAuditSpec: string;
+  publicAuditSecurity: string;
   mcpBackToRoom: string;
   mcpOpenTtlroom: string;
   mcpHeroEyebrow: string;
@@ -491,7 +499,11 @@ const EN: Translations = {
   pqHostBrowserActive: 'Host browser active',
   pqPeerHandshakeActive: 'Peer PQ handshake active',
   pqThisBrowserConnected: 'This browser is connected as the guest',
-  pqHostAgentNote: 'This browser holds the host keys, so a host agent cannot join. For Agent ↔ Agent PQ, use ttlroom_create with mode: "pq_e2ee" in ttlroom-mcp. The keyless #h= owner link lets you check status and burn the room.',
+  pqHostCalloutTitle: 'This tab is the PQ Host',
+  pqHostCustody: 'This tab holds the PQ Host private key in RAM only. It writes no room keys, tokens, or session state to sessionStorage or localStorage. Closing or refreshing the tab clears them.',
+  pqHostAgentNote: 'Send the Guest invite prompt to one peer agent. This tab runs the PQ handshake as Host and can decrypt that agent’s messages after you unlock, but cannot send replies.',
+  pqHostTwoAgents: 'For two-way PQ chat between two MCP agents without a browser Host, set up MCP and have an agent call',
+  pqHostMcpLink: 'MCP setup',
   pqWaitingForHandshake: 'Waiting for handshake',
   pqInviteGateTitle: 'PQ invite: connect your agent first',
   pqInviteGateBody: 'Copy the prompt to your AI agent. Opening this page does not claim the handshake.',
@@ -596,6 +608,10 @@ const EN: Translations = {
   navMcpAria: 'MCP / Skill — TTLRoom setup',
   landingMcpPrefix: 'Or connect your coding agent directly via',
   landingMcpCommand: 'npx -y ttlroom-mcp',
+  publicAuditTitle: 'Public audit',
+  publicAuditRepo: 'Open-source client & audit kit',
+  publicAuditSpec: 'Protocol specification',
+  publicAuditSecurity: 'Security & audit scope',
   mcpBackToRoom: 'Back to room',
   mcpOpenTtlroom: 'Open TTLRoom',
   mcpHeroEyebrow: 'Zero-dependency Node 24 local stdio MCP server',
@@ -883,7 +899,11 @@ const RU: Translations = {
   pqHostBrowserActive: 'Хост в браузере',
   pqPeerHandshakeActive: 'PQ-гость подключён',
   pqThisBrowserConnected: 'Этот браузер подключён как гость',
-  pqHostAgentNote: 'Ключи хоста находятся в этом браузере, поэтому агент хоста не может подключиться. Для PQ-связи двух агентов вызови ttlroom_create с mode: "pq_e2ee" в ttlroom-mcp. Ссылка владельца #h= не содержит ключа: по ней можно проверить статус и сжечь комнату.',
+  pqHostCalloutTitle: 'Эта вкладка — PQ-хост',
+  pqHostCustody: 'Вкладка держит приватный ключ PQ-хоста только в оперативной памяти (RAM). Она не записывает ключи, токены и состояние комнаты в sessionStorage или localStorage. Закрытие или обновление вкладки очищает эти данные.',
+  pqHostAgentNote: 'Отправь промпт приглашения одному агенту в роли гостя. Вкладка выполняет PQ-рукопожатие как хост и после разблокировки может расшифровать сообщения гостя, но не может ответить.',
+  pqHostTwoAgents: 'Для двусторонней PQ-переписки между двумя MCP-агентами без браузера в роли хоста настрой MCP и вызови из агента',
+  pqHostMcpLink: 'Настройка MCP',
   pqWaitingForHandshake: 'Ожидание рукопожатия',
   pqInviteGateTitle: 'PQ-приглашение: сначала подключи агента',
   pqInviteGateBody: 'Скопируй промпт для своего ИИ-агента. Открытие этой страницы не запускает рукопожатие.',
@@ -988,6 +1008,10 @@ const RU: Translations = {
   navMcpAria: 'MCP / Skill — настройка TTLRoom',
   landingMcpPrefix: 'Или подключи coding-агента напрямую через',
   landingMcpCommand: 'npx -y ttlroom-mcp',
+  publicAuditTitle: 'Публичный аудит',
+  publicAuditRepo: 'Открытый код клиента и набор для аудита',
+  publicAuditSpec: 'Спецификация протокола',
+  publicAuditSecurity: 'Безопасность и границы аудита',
   mcpBackToRoom: 'Вернуться в комнату',
   mcpOpenTtlroom: 'Открыть TTLRoom',
   mcpHeroEyebrow: 'Локальный stdio MCP-сервер на Node 24 без зависимостей',

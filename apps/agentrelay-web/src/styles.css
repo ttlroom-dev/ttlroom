@@ -1521,6 +1521,33 @@ pre:focus-visible,
   min-width: 0;
 }
 
+.pq-host-callout {
+  padding: 12px 16px;
+  border: 1px solid var(--ttl-violet-border);
+  border-radius: 16px;
+  background: var(--ttl-violet-soft);
+  color: var(--ttl-ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.pq-host-callout h2 {
+  margin: 0;
+  color: var(--ttl-violet);
+  font-size: 15px;
+}
+
+.pq-host-callout p {
+  margin: 6px 0;
+}
+
+.pq-host-callout a {
+  min-height: 44px;
+  margin-top: 2px;
+  text-decoration: none;
+}
+
 .pq-handshake-head {
   display: flex;
   flex-wrap: wrap;
@@ -2525,6 +2552,54 @@ pre:focus-visible,
   font-size: 11px;
   color: var(--ttl-muted);
   line-height: 1.5;
+}
+
+.public-audit {
+  width: 100%;
+  min-width: 0;
+  color: var(--ttl-ink-soft);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.mcp-stage .public-audit {
+  padding: 12px 16px;
+  border: 1px solid var(--ttl-hairline-strong);
+  border-radius: 16px;
+  background: var(--ttl-surface);
+}
+
+.public-audit ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.ttl-footer .public-audit ul {
+  justify-content: center;
+}
+
+.public-audit li {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.public-audit a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--ttl-violet);
+  text-underline-offset: 3px;
+}
+
+.public-audit a:hover {
+  background: var(--ttl-violet-soft);
 }
 
 .feedback-open-btn {
