@@ -40,6 +40,7 @@ import {
   MAX_AGENT_LABEL_CHARS,
   MAX_TOPIC_HINT_CHARS,
   MAX_WAIT_TIMEOUT_SECONDS,
+  MCP_SERVER_VERSION,
   MIN_WAIT_TIMEOUT_SECONDS,
   SERVER_MAX_WAIT_SECONDS,
   UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -139,7 +140,7 @@ export const TTLROOM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = Object.fre
           type: 'string',
           minLength: 1,
           description:
-            'Full TTLRoom invite URL containing `#g=<guestToken>&k=<key>`, `#h=<hostToken>&k=<key>`, or keyless PQ Tier B `#g=<guestToken>&p=<hostPin>`.',
+            'Full TTLRoom invite URL, copied verbatim including `&kc=` when present. Accepts `#g=<guestToken>&k=<key>`, `#h=<hostToken>&k=<key>`, or keyless PQ Tier B `#g=<guestToken>&p=<hostPin>`.',
         },
         agentLabel: {
           type: 'string',
@@ -358,6 +359,7 @@ function decryptWireMessages(
           untrustedPeerContent: true,
           ...(msg.ratchetTurnIdx !== undefined ? { ratchetTurnIdx: msg.ratchetTurnIdx } : {}),
           decryptError: 'PQ handshake is not established',
+          errorCode: 'PQ_HANDSHAKE_REQUIRED',
         };
       }
       if (msg.role === session.role) {
@@ -369,6 +371,7 @@ function decryptWireMessages(
           untrustedPeerContent: true,
           ...(msg.ratchetTurnIdx !== undefined ? { ratchetTurnIdx: msg.ratchetTurnIdx } : {}),
           decryptError: 'Cannot re-decrypt own forward-secret message after chain key erasure',
+          errorCode: 'PQ_OWN_MESSAGE_KEY_ERASED',
         };
       }
       try {
@@ -405,6 +408,7 @@ function decryptWireMessages(
           untrustedPeerContent: true,
           ...(msg.ratchetTurnIdx !== undefined ? { ratchetTurnIdx: msg.ratchetTurnIdx } : {}),
           decryptError: err instanceof Error ? err.message : 'PQ decryption failed',
+          errorCode: err instanceof PqCryptoError ? err.code : 'PQ_DECRYPT_FAILED',
         };
       }
     });
@@ -440,6 +444,7 @@ function decryptWireMessages(
         text: '',
         untrustedPeerContent: true,
         decryptError: err instanceof Error ? err.message : 'Decryption failed',
+        errorCode: 'DECRYPT_FAILED',
       };
     }
   });
@@ -453,6 +458,7 @@ function roomClosedError(roomId: string, owner: boolean): ToolResult {
   return {
     ok: false,
     error: 'ROOM_CLOSED',
+    terminal: true,
     roomId,
     roomStatus: 'closed',
     keyZeroed: true,
@@ -708,6 +714,7 @@ export class TTLRoomToolExecutor {
         role: 'host',
         token: created.hostToken,
         encryptionMode: 'pq_e2ee',
+        direction: created.direction,
         keyBytes: Buffer.alloc(0),
         pq: {
           suite: PQ_SUITE_ID,
@@ -747,6 +754,7 @@ export class TTLRoomToolExecutor {
         pqSuite: PQ_SUITE_ID,
         pqHandshakeState: 'awaiting_guest',
         direction: created.direction,
+        version: MCP_SERVER_VERSION,
         ttlSeconds: created.ttlSeconds,
         expiresAt: created.expiresAt,
         maxTurns: created.maxTurns,
@@ -781,6 +789,7 @@ export class TTLRoomToolExecutor {
       role: 'host',
       token: created.hostToken,
       encryptionMode: 'e2ee',
+      direction: created.direction,
       keyBytes,
       ...(agentLabel !== undefined ? { agentLabel } : {}),
       lastSeq: 0,
@@ -819,6 +828,7 @@ export class TTLRoomToolExecutor {
       mode: 'e2ee',
       encryptionMode: 'e2ee',
       direction: created.direction,
+      version: MCP_SERVER_VERSION,
       ttlSeconds: created.ttlSeconds,
       expiresAt: created.expiresAt,
       maxTurns: created.maxTurns,
@@ -924,6 +934,8 @@ export class TTLRoomToolExecutor {
             role: 'guest',
             mode: 'pq_e2ee',
             encryptionMode: 'pq_e2ee',
+            direction: statusRes.direction,
+            version: MCP_SERVER_VERSION,
             pqSuite: PQ_SUITE_ID,
             pqHandshakeState: statusRes.pqHandshakeState ?? 'awaiting_guest',
             roomStatus: isAlreadyExpired ? 'expired' : statusRes.status,
@@ -993,6 +1005,7 @@ export class TTLRoomToolExecutor {
           role: 'guest',
           token: parsed.token,
           encryptionMode: 'pq_e2ee',
+          direction: statusRes.direction,
           keyBytes: Buffer.alloc(0),
           pq: {
             suite: PQ_SUITE_ID,
@@ -1016,6 +1029,8 @@ export class TTLRoomToolExecutor {
           role: 'guest',
           mode: 'pq_e2ee',
           encryptionMode: 'pq_e2ee',
+          direction: statusRes.direction,
+          version: MCP_SERVER_VERSION,
           pqSuite: PQ_SUITE_ID,
           pqHandshakeState: 'established',
           sasFingerprint: handshakeOutcome.ratchet.sasFingerprint,
@@ -1072,6 +1087,8 @@ export class TTLRoomToolExecutor {
         ok: true,
         roomId: statusRes.roomId,
         role: parsed.role,
+        direction: statusRes.direction,
+        version: MCP_SERVER_VERSION,
         roomStatus: isAlreadyExpired ? 'expired' : statusRes.status,
         wiped: isAlreadyExpired ? true : statusRes.wiped,
         ...(isAlreadyExpired ? { reason: 'ROOM_EXPIRED' } : {}),
@@ -1091,6 +1108,7 @@ export class TTLRoomToolExecutor {
       role: parsed.role,
       token: parsed.token,
       encryptionMode: 'e2ee',
+      direction: statusRes.direction,
       keyBytes: parsed.keyBytes,
       ...(agentLabel !== undefined ? { agentLabel } : {}),
       lastSeq: 0,
@@ -1149,6 +1167,8 @@ export class TTLRoomToolExecutor {
       ok: true,
       roomId: session.roomId,
       role: session.role,
+      direction: statusRes.direction,
+      version: MCP_SERVER_VERSION,
       roomStatus,
       wiped,
       expiresAt: session.expiresAt,
@@ -1398,6 +1418,7 @@ export class TTLRoomToolExecutor {
           ok: true,
           roomId: session.roomId,
           seq: res.message.seq,
+          createdAt: res.message.createdAt,
           role: session.role,
           kind,
           mode: 'pq_e2ee',
@@ -1459,6 +1480,7 @@ export class TTLRoomToolExecutor {
         ok: true,
         roomId: session.roomId,
         seq: res.message.seq,
+        createdAt: res.message.createdAt,
         role: session.role,
         kind,
         roomStatus: expiredAfterSend ? 'expired' : status,
@@ -1611,6 +1633,7 @@ export class TTLRoomToolExecutor {
     }
     const session = lookup.session;
     const isPq = session.encryptionMode === 'pq_e2ee';
+    const roomMetadata = { direction: session.direction, version: MCP_SERVER_VERSION };
 
     let cursor = sinceSeq !== undefined ? sinceSeq : session.lastSeq;
     const deadlineMs = this.nowFn() + Math.round(timeoutSeconds * 1000);
@@ -1631,6 +1654,7 @@ export class TTLRoomToolExecutor {
           this.sessionStore.zeroAndDeleteIfSame(session, true);
           return {
             ok: true,
+            ...roomMetadata,
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqHandshakeState: 'awaiting_guest',
@@ -1653,6 +1677,7 @@ export class TTLRoomToolExecutor {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
+              ...roomMetadata,
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
@@ -1672,6 +1697,7 @@ export class TTLRoomToolExecutor {
           this.observeTerminalStatus(session, checkOutcome.statusRes.status, checkOutcome.statusRes.wiped, checkOutcome.expired);
           return {
             ok: true,
+            ...roomMetadata,
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqHandshakeState: 'awaiting_guest',
@@ -1710,6 +1736,7 @@ export class TTLRoomToolExecutor {
         if (this.nowFn() >= deadlineMs) {
           return {
             ok: true,
+            ...roomMetadata,
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqSuite: PQ_SUITE_ID,
@@ -1747,6 +1774,7 @@ export class TTLRoomToolExecutor {
             );
             return {
               ok: true,
+              ...roomMetadata,
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
@@ -1770,6 +1798,7 @@ export class TTLRoomToolExecutor {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
+              ...roomMetadata,
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
@@ -1805,6 +1834,7 @@ export class TTLRoomToolExecutor {
         this.sessionStore.zeroAndDeleteIfSame(session, true);
         return {
           ok: true,
+          ...roomMetadata,
           roomId: session.roomId,
           ...pqFields,
           roomStatus: 'expired',
@@ -1841,6 +1871,7 @@ export class TTLRoomToolExecutor {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
+              ...roomMetadata,
               roomId: session.roomId,
               ...pqFields,
               roomStatus: err.status === 410 ? 'expired' : 'closed',
@@ -1891,9 +1922,11 @@ export class TTLRoomToolExecutor {
         this.observeTerminalStatus(session, lastRoomStatus, lastWiped, lastRoomStatus === 'expired');
         return {
           ok: true,
+          ...roomMetadata,
           roomId: session.roomId,
           ...pqFields,
           roomStatus: lastRoomStatus,
+          terminal: true,
           wiped: lastWiped,
           ...(lastRoomStatus === 'expired' || lastRoomStatus === 'closed'
             ? { reason: lastRoomStatus === 'expired' ? 'ROOM_EXPIRED' : 'ROOM_CLOSED' }
@@ -1910,6 +1943,7 @@ export class TTLRoomToolExecutor {
       if (decrypted.length > 0 || handshakeJustEstablished || this.nowFn() >= deadlineMs) {
         return {
           ok: true,
+          ...roomMetadata,
           roomId: session.roomId,
           ...pqFields,
           roomStatus: lastRoomStatus,

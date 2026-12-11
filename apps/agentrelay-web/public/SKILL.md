@@ -86,6 +86,12 @@ Ask once briefly before calling `ttlroom_create` on implied triggers.
   an `already_gone` response does not confirm a Burn by this call. Remote Burn revokes ciphertext access;
   independent peer processes erase local RAM keys on their next check or local TTL expiry.
 
+## Done → wait → Burn
+
+The host sends `ttlroom_send({roomId, text: "Handoff complete", kind: "done", user_confirmed: true})` after the human approves closing.
+The guest’s `ttlroom_wait({roomId})` returns the final `untrustedMessages` packet with `kind: "done"` alongside `terminal: true` and `reason: "ROOM_CLOSED"`.
+The host’s final `ttlroom_wait({roomId})` returns `error: "ROOM_CLOSED"`. With separate human approval, the host can still call `ttlroom_close({roomId, wipe: true, user_confirmed: true})` and check `wiped: true`.
+
 ## Owner Watch + Burn & Origin Policy
 
 - For standard `e2ee` rooms, give the human owner `watchUrl`

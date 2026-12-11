@@ -3370,6 +3370,7 @@ function HostWatchView({
             <h2 ref={wipedHeadingRef} tabIndex={-1} className="wiped-title">
               {isPqOwner ? t.pqWipedTitle : t.wipedTitle}
             </h2>
+            <p><strong data-testid="owner-wiped-receipt">{t.statusWiped}</strong></p>
             <p className="wiped-sub">{isPqOwner ? t.roomWipedPqOwnerBanner : t.roomWipedE2eeBanner}</p>
             <button
               type="button"
@@ -3532,12 +3533,9 @@ function PublicAuditLinks({ locale }: { locale: Locale }) {
   const t = getTranslations(locale);
   return (
     <nav className="public-audit" aria-label={t.publicAuditTitle} data-testid="public-audit-links">
-      <strong>{t.publicAuditTitle}</strong>
-      <ul>
-        <li><a href={PUBLIC_AUDIT_REPO} target="_blank" rel="noopener noreferrer">{t.publicAuditRepo}</a></li>
-        <li><a href={`${PUBLIC_AUDIT_REPO}/blob/main/SPEC.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSpec}</a></li>
-        <li><a href={`${PUBLIC_AUDIT_REPO}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSecurity}</a></li>
-      </ul>
+      <a href={PUBLIC_AUDIT_REPO} target="_blank" rel="noopener noreferrer">{t.publicAuditRepo}</a>
+      <a href={`${PUBLIC_AUDIT_REPO}/blob/main/SPEC.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSpec}</a>
+      <a href={`${PUBLIC_AUDIT_REPO}/blob/main/SECURITY.md`} target="_blank" rel="noopener noreferrer">{t.publicAuditSecurity}</a>
     </nav>
   );
 }
@@ -3699,7 +3697,7 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
       <article className="handoff-card mcp-card" data-testid="mcp-setup-card">
         <div className="card-top-row">
           <span className="step-badge">{t.mcpSetupBadge}</span>
-          <span className="fragment-chip">npx -y ttlroom-mcp@0.2.1</span>
+          <span className="fragment-chip">npx -y ttlroom-mcp@0.2.2</span>
         </div>
 
         <h2 className="card-title">{t.mcpSetupTitle}</h2>
@@ -3860,7 +3858,6 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
           </pre>
         )}
       </article>
-      <PublicAuditLinks locale={locale} />
     </section>
   );
 }
@@ -3942,6 +3939,10 @@ export function App() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideTab, setGuideTab] = useState<'host' | 'guest'>('host');
   const [capsuleMoreOpen, setCapsuleMoreOpen] = useState(false);
+  const [capsuleLockInline, setCapsuleLockInline] = useState(
+    () => typeof window !== 'undefined' &&
+      (window.matchMedia?.('(min-width: 1088px)').matches ?? window.innerWidth >= 1088),
+  );
   const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
 
   // Route & validated in-memory Guest Invite / Host Watch+Burn state (scrubbed from URL #fragment on mount; RAM-only)
@@ -4130,6 +4131,7 @@ export function App() {
   // Accessibility focus management refs (Fable P2-N2, P2-3)
   const guideToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const capsuleMoreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const capsuleMenuRef = useRef<HTMLDivElement | null>(null);
   const feedbackOpenBtnRef = useRef<HTMLButtonElement | null>(null);
   const feedbackModalHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const hostHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -4597,7 +4599,7 @@ export function App() {
     };
   }, [newRoomArmed]);
 
-  // Close Interactive Guide cleanly and return focus to guide-toggle-btn, falling back to capsule-more-btn on mobile (Fable P2-N2, P2-3)
+  // Return focus to Guide, or to More when Guide is inside the closed popover.
   const closeGuidePanel = useCallback((restoreFocus = true, preferOverflowTrigger = false) => {
     setGuideOpen(false);
     if (!restoreFocus) {
@@ -4628,10 +4630,10 @@ export function App() {
       return rect.width > 0 || rect.height > 0;
     };
 
-    const isMobileViewport =
+    const hasOverflowTrigger =
       typeof window !== 'undefined' &&
       typeof window.innerWidth === 'number' &&
-      window.innerWidth <= 720;
+      window.innerWidth < 1200;
 
     if (
       moreBtn &&
@@ -4639,7 +4641,7 @@ export function App() {
       (preferOverflowTrigger ||
         !guideBtn ||
         isHiddenByStyle(guideBtn) ||
-        (!hasNonZeroBox(guideBtn) && (hasNonZeroBox(moreBtn) || isMobileViewport)))
+        (!hasNonZeroBox(guideBtn) && (hasNonZeroBox(moreBtn) || hasOverflowTrigger)))
     ) {
       moreBtn.focus();
       return;
@@ -4669,7 +4671,7 @@ export function App() {
     }
   }, [feedbackModalOpen]);
 
-  // Close Feedback modal, Interactive Guide, or mobile overflow menu cleanly on Escape (Fable P1-4, P1-2, P2-N2, P2-3)
+  // Escape closes the current header panel and restores focus.
   useEffect(() => {
     if (!guideOpen && !capsuleMoreOpen && !feedbackModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -4679,9 +4681,9 @@ export function App() {
           return;
         }
         if (guideOpen) {
-          const closingMobileMenu = capsuleMoreOpen;
+          const closingOverflow = capsuleMoreOpen;
           if (capsuleMoreOpen) setCapsuleMoreOpen(false);
-          closeGuidePanel(true, closingMobileMenu);
+          closeGuidePanel(true, closingOverflow);
           return;
         }
         if (capsuleMoreOpen) {
@@ -4693,6 +4695,32 @@ export function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [guideOpen, capsuleMoreOpen, feedbackModalOpen, closeGuidePanel, closeFeedbackModal]);
+
+  useEffect(() => {
+    const lockBreakpoint = window.matchMedia?.('(min-width: 1088px)');
+    const inlineBreakpoint = window.matchMedia?.('(min-width: 1200px)');
+    const updateLock = () => setCapsuleLockInline(lockBreakpoint?.matches ?? window.innerWidth >= 1088);
+    const closeInlineMenu = () => setCapsuleMoreOpen(false);
+    lockBreakpoint?.addEventListener?.('change', updateLock);
+    inlineBreakpoint?.addEventListener?.('change', closeInlineMenu);
+    return () => {
+      lockBreakpoint?.removeEventListener?.('change', updateLock);
+      inlineBreakpoint?.removeEventListener?.('change', closeInlineMenu);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!capsuleMoreOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!(event.target instanceof Node)) return;
+      const trigger = capsuleMoreBtnRef.current;
+      if (trigger?.contains(event.target) || capsuleMenuRef.current?.contains(event.target)) return;
+      setCapsuleMoreOpen(false);
+      trigger?.focus({ preventScroll: true });
+    };
+    document.addEventListener('click', closeOnOutsideClick, true);
+    return () => document.removeEventListener('click', closeOnOutsideClick, true);
+  }, [capsuleMoreOpen]);
 
   // Two-step Burn Kill Switch disarm on Escape or 4s timeout
   useEffect(() => {
@@ -6033,7 +6061,7 @@ export function App() {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     triggerHaptic('tap', { target: e.currentTarget });
-    navigateToMcp();
+    if (!inMcpPage) navigateToMcp();
   };
 
   // Emit landing_view once per landing session mount (never on /mcp or active rooms)
@@ -6116,6 +6144,10 @@ export function App() {
       : inHostRoom
         ? hostSession!.roomId
         : null;
+
+  useEffect(() => {
+    setCapsuleMoreOpen(false);
+  }, [activeRoomId, routePathname]);
 
   const activeTotalSeconds = inHostRoom
     ? Math.max(60, hostSession!.ttlMinutes * 60)
@@ -6290,6 +6322,40 @@ export function App() {
         : inHostWatchRoom && activeHostWatch?.encryptionMode === 'pq_e2ee'
           ? t.pqOwnerBurnLabel
           : t.burnLabel;
+  const ownerBurnAria = inHostWatchRoom && activeHostWatch?.encryptionMode === 'pq_e2ee' && !killDisabled
+    ? killArmed
+      ? t.pqOwnerBurnConfirmAria
+      : hostWatchEffectiveStatus === 'closed' ? t.pqOwnerBurnWipeAria : t.pqOwnerBurnAria
+    : undefined;
+
+  // Keep a single Lock control and move it into the actions group when there is room.
+  const capsuleLockButton = canShowSealLock && (
+    <button
+      type="button"
+      className={`capsule-control btn-seal-lock ${lockArmed ? 'is-on' : ''}`}
+      aria-label={isPqLock ? (lockArmed ? t.pqEraseLockConfirm : t.pqEraseLockAria) : t.sealedLockAria}
+      title={isPqLock ? t.pqEraseLockAria : t.sealedLockAria}
+      aria-describedby={isPqLock ? 'pq-erase-lock-warning' : undefined}
+      onClick={(e) => handleLockSpectator(e.currentTarget)}
+      data-testid="seal-lock-btn"
+    >
+      <LockSvg />
+      <span>{isPqLock ? (lockArmed ? t.pqEraseLockConfirm : t.pqEraseLockBtn) : t.sealedLockBtn}</span>
+    </button>
+  );
+
+  const roomHeaderStatus = inHostRoom && hostSession
+    ? { tone: hostStatusPillTone, label: hostStatusBadgeLabel, mode: hostSession.encryptionMode }
+    : inHostWatchRoom && activeHostWatch && isHostWatchVerified
+      ? { tone: hostWatchStatusPillTone, label: hostWatchStatusBadgeLabel, mode: activeHostWatch.encryptionMode }
+      : inGuestRoom && activeGuestInvite
+        ? { tone: guestStatusPillTone, label: guestStatusBadgeLabel, mode: guestStatusSnapshot?.encryptionMode ?? activeGuestInvite.encryptionMode }
+        : null;
+  const cipherLabel = roomHeaderStatus?.mode === 'e2ee' ? 'AES-256-GCM'
+    : roomHeaderStatus?.mode === 'pq_e2ee' ? 'PQ Hybrid' : 'TLS RAM';
+  const cipherShort = roomHeaderStatus?.mode === 'e2ee' ? 'AES'
+    : roomHeaderStatus?.mode === 'pq_e2ee' ? 'PQ' : 'TLS';
+  const headerMode = inMcpPage ? 'e2ee' : encryptionMode;
 
   const pqGuestRecovery = guestEntryErrorKind === 'missing_fragment' &&
     typeof window !== 'undefined' && window.history.state?.pqGuest === true;
@@ -6303,9 +6369,8 @@ export function App() {
       </div>
 
       <div className="ttl-inner">
-        {/* Floating Frosted Top Capsule */}
-        <header className={`top-capsule ${inAnyRoom ? 'in-room' : 'on-landing'}`}>
-          <div className="capsule-left">
+        <header className={`top-capsule ${inAnyRoom ? 'in-room' : 'on-landing'}${roomHeaderStatus?.mode === 'pq_e2ee' ? ' is-pq' : ''}`}>
+          <div className="capsule-identity">
             <button
               type="button"
               className="brand"
@@ -6326,7 +6391,7 @@ export function App() {
               data-testid="brand-btn"
             >
               <span className="gem-icon" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
                   <rect
                     x="4.5"
                     y="4.5"
@@ -6341,167 +6406,152 @@ export function App() {
                 </svg>
               </span>
               <span className="ar-brand-name">TTLRoom</span>
-              <span className={`ar-brand-domain ${inAnyRoom ? 'in-room-hidden' : ''}`}>
-                ttlroom.dev
-              </span>
             </button>
 
-            {activeRoomId && (
-              <span className="room-chip" title={activeRoomId} data-testid="room-id-chip">
-                {activeRoomId}
-              </span>
-            )}
-
-            {inHostRoom && hostSession && (
-              <span className={`status-pill status-pill-composite ${hostStatusPillTone}`}>
-                <span
-                  className={`pulse-dot ${
-                    hostStatusPillTone === 'danger'
-                      ? 'static-danger'
-                      : hostStatusPillTone === 'warn'
-                        ? 'static-warn'
-                        : ''
-                  }`}
-                  aria-hidden="true"
-                />
-                <span data-testid="host-room-status">{hostStatusBadgeLabel}</span>
-                <span className="status-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span data-testid="host-encryption-badge">
-                  {hostSession.encryptionMode === 'e2ee'
-                    ? 'AES-256-GCM'
-                    : hostSession.encryptionMode === 'pq_e2ee'
-                      ? 'PQ Hybrid'
-                      : 'TLS RAM'}
-                </span>
-              </span>
-            )}
-
-            {inHostWatchRoom && activeHostWatch && isHostWatchVerified && (
-              <span className={`status-pill status-pill-composite ${hostWatchStatusPillTone}`}>
-                <span
-                  className={`pulse-dot ${
-                    hostWatchStatusPillTone === 'danger'
-                      ? 'static-danger'
-                      : hostWatchStatusPillTone === 'warn'
-                        ? 'static-warn'
-                        : ''
-                  }`}
-                  aria-hidden="true"
-                />
-                <span data-testid="host-room-status">{hostWatchStatusBadgeLabel}</span>
-                <span className="status-sep" aria-hidden="true">
-                  ·
-                </span>
-                <span data-testid="host-encryption-badge">
-                  {activeHostWatch.encryptionMode === 'pq_e2ee' ? 'PQ Hybrid' : 'AES-256-GCM'}
-                </span>
-              </span>
-            )}
-
-            {inGuestRoom && activeGuestInvite && (
+            {roomHeaderStatus ? (
               <span
-                className={`status-pill status-pill-composite ${guestStatusPillTone}`}
-                data-testid="guest-encryption-badge"
+                className={`status-pill status-pill-composite ${roomHeaderStatus.tone}`}
+                role="status"
+                title={activeRoomId ? `${activeRoomId} · ${cipherLabel}` : undefined}
+                data-testid={inGuestRoom ? 'guest-encryption-badge' : undefined}
               >
-                <span
-                  className={`pulse-dot ${
-                    guestStatusPillTone === 'danger'
-                      ? 'static-danger'
-                      : guestStatusPillTone === 'warn'
-                        ? 'static-warn'
-                        : ''
-                  }`}
-                  aria-hidden="true"
-                />
-                <span data-testid="guest-room-status">{guestStatusBadgeLabel}</span>
-                <span className="status-sep" aria-hidden="true">
-                  ·
+                <span className="capsule-dot" aria-hidden="true" />
+                <span className="capsule-status-label" data-testid={inGuestRoom ? 'guest-room-status' : 'host-room-status'}>
+                  {roomHeaderStatus.label}
                 </span>
-                <span>
-                  {(guestStatusSnapshot?.encryptionMode ?? activeGuestInvite.encryptionMode) ===
-                  'e2ee'
-                    ? 'AES-256-GCM'
-                    : (guestStatusSnapshot?.encryptionMode ?? activeGuestInvite.encryptionMode) ===
-                        'pq_e2ee'
-                      ? 'PQ Hybrid'
-                      : 'TLS RAM'}
+                <span className="status-sep" aria-hidden="true">·</span>
+                <span className="capsule-cipher" data-testid={inGuestRoom ? undefined : 'host-encryption-badge'}>
+                  {cipherLabel}
                 </span>
+                <span className="capsule-cipher-short" aria-hidden="true">{cipherShort}</span>
+                {activeRoomId && <span className="sr-only" data-testid="room-id-chip">{activeRoomId}</span>}
               </span>
-            )}
-
-            {!inAnyRoom && (
-              <span className="status-pill" data-testid="header-status-pill">
-                <span className="pulse-dot" aria-hidden="true" />
-                <span>{inMcpPage || encryptionMode === 'e2ee' ? t.headerIdle
-                  : encryptionMode === 'pq_e2ee' ? t.headerIdlePq : t.modeTls}</span>
+            ) : activeRoomId ? (
+              <span className="sr-only" data-testid="room-id-chip">{activeRoomId}</span>
+            ) : !inAnyRoom && (
+              <span className="capsule-claim">
+                <span className="capsule-dot" aria-hidden="true" />
+                <span className="capsule-claim-long" data-testid="header-status-pill">
+                  {headerMode === 'e2ee' ? t.headerIdle : headerMode === 'pq_e2ee' ? t.headerIdlePq : t.modeTls}
+                </span>
+                <span className="capsule-claim-short" aria-hidden="true">
+                  {headerMode === 'e2ee' ? 'E2EE' : headerMode === 'pq_e2ee' ? 'PQ' : 'TLS'}
+                </span>
               </span>
             )}
           </div>
 
-          <div className="capsule-right">
-            {inAnyRoom && (
+          {inAnyRoom && activeCountdown && (
+            <div
+              className="countdown-pill"
+              role="timer"
+              aria-label={`${t.expiresIn}: ${activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}`}
+              data-testid={inHostRoom || inHostWatchRoom ? 'host-countdown' : 'guest-countdown'}
+            >
+              <span>{activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}</span>
+              <span
+                className="countdown-progress"
+                style={{ transform: `scaleX(${countdownRatio})` }}
+                aria-hidden="true"
+              />
+            </div>
+          )}
+
+          {inAnyRoom && (
+            <button
+              ref={capsuleMoreBtnRef}
+              type="button"
+              className="capsule-control capsule-icon capsule-more-btn"
+              aria-expanded={capsuleMoreOpen}
+              aria-controls="capsule-overflow-menu"
+              aria-label={t.moreControlsLabel}
+              title={t.moreControlsLabel}
+              onClick={(e) => {
+                triggerHaptic('tap', { target: e.currentTarget });
+                setCapsuleMoreOpen((prev) => !prev);
+              }}
+              data-testid="capsule-more-btn"
+            >
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="6" cy="12" r="1.6" />
+                <circle cx="12" cy="12" r="1.6" />
+                <circle cx="18" cy="12" r="1.6" />
+              </svg>
+            </button>
+          )}
+          <div
+            id="capsule-overflow-menu"
+            ref={capsuleMenuRef}
+            className={`capsule-secondary-controls ${capsuleMoreOpen ? 'is-open' : ''}`}
+          >
+            <nav className="capsule-nav" aria-label={t.navLabel}>
               <button
-                ref={capsuleMoreBtnRef}
+                ref={guideToggleBtnRef}
                 type="button"
-                className={`btn-pill-ghost btn-pill-icon capsule-more-btn ${capsuleMoreOpen ? 'is-on' : ''}`}
-                aria-expanded={capsuleMoreOpen}
-                aria-controls="capsule-overflow-menu"
-                aria-label={t.moreControlsLabel}
-                title={t.moreControlsLabel}
+                className="capsule-control"
+                aria-pressed={guideOpen}
+                aria-expanded={guideOpen}
+                aria-controls="guide-panel"
                 onClick={(e) => {
                   triggerHaptic('tap', { target: e.currentTarget });
-                  setCapsuleMoreOpen((prev) => !prev);
+                  const nextOpen = !guideOpen;
+                  const nextTab: 'host' | 'guest' = isGuestContext ? 'guest' : 'host';
+                  if (!nextOpen) {
+                    setCapsuleMoreOpen(false);
+                    closeGuidePanel(true, capsuleMoreOpen);
+                    return;
+                  }
+                  setGuideOpen(true);
+                  setGuideTab(nextTab);
+                  setCapsuleMoreOpen(false);
+                  sendTelemetry('guide_opened', { tab: nextTab });
                 }}
-                data-testid="capsule-more-btn"
+                data-testid="guide-toggle-btn"
               >
-                ⋯
+                {t.guideToggle}
               </button>
-            )}
 
-            <div
-              id="capsule-overflow-menu"
-              className={`capsule-secondary-controls ${inAnyRoom ? 'is-collapsible' : ''} ${capsuleMoreOpen ? 'is-open' : ''}`}
-            >
+              <a
+                href="/mcp"
+                className="capsule-control nav-mcp-link"
+                aria-current={inMcpPage ? 'page' : undefined}
+                aria-label={t.navMcpAria}
+                onClick={handleMcpLink}
+                data-testid="nav-mcp-link"
+              >
+                {t.navMcpLabel}
+              </a>
+            </nav>
+
+            {!capsuleLockInline && capsuleLockButton}
+
+            <div className="capsule-utilities">
               <div className="micro-toggle" role="group" aria-label={t.langToggleLabel}>
-                <button
-                  type="button"
-                  className={`micro-btn ${locale === 'en' ? 'active' : ''}`}
-                  aria-pressed={locale === 'en'}
-                  onClick={(e) => {
-                    triggerHaptic('tap', { target: e.currentTarget });
-                    if (locale !== 'en') {
-                      setLocale('en');
-                      writePreference(LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY, 'en');
-                      sendTelemetry('lang_switched', { lang: 'en' });
-                    }
-                  }}
-                  data-testid="lang-en-btn"
-                >
-                  EN
-                </button>
-                <button
-                  type="button"
-                  className={`micro-btn ${locale === 'ru' ? 'active' : ''}`}
-                  aria-pressed={locale === 'ru'}
-                  onClick={(e) => {
-                    triggerHaptic('tap', { target: e.currentTarget });
-                    if (locale !== 'ru') {
-                      setLocale('ru');
-                      writePreference(LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY, 'ru');
-                      sendTelemetry('lang_switched', { lang: 'ru' });
-                    }
-                  }}
-                  data-testid="lang-ru-btn"
-                >
-                  RU
-                </button>
+                {(['en', 'ru'] as const).map((language) => (
+                  <button
+                    key={language}
+                    type="button"
+                    lang={language}
+                    className="capsule-control micro-btn"
+                    aria-pressed={locale === language}
+                    onClick={(e) => {
+                      triggerHaptic('tap', { target: e.currentTarget });
+                      if (locale !== language) {
+                        setLocale(language);
+                        writePreference(LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY, language);
+                        sendTelemetry('lang_switched', { lang: language });
+                      }
+                    }}
+                    data-testid={`lang-${language}-btn`}
+                  >
+                    {language.toUpperCase()}
+                  </button>
+                ))}
               </div>
 
               <button
                 type="button"
-                className="btn-pill-ghost btn-pill-icon"
+                className="capsule-control capsule-icon"
                 aria-label={theme === 'dark' ? t.themeSwitchToLight : t.themeSwitchToDark}
                 title={theme === 'dark' ? t.themeSwitchToLight : t.themeSwitchToDark}
                 onClick={(e) => {
@@ -6513,119 +6563,53 @@ export function App() {
                 }}
                 data-testid="theme-toggle-btn"
               >
-                {theme === 'light' ? '☀' : '☾'}
+                {theme === 'light' ? (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />
+                  </svg>
+                )}
               </button>
+            </div>
+          </div>
 
-              <button
-                ref={guideToggleBtnRef}
-                type="button"
-                className={`btn-pill-ghost ${guideOpen ? 'is-on' : ''}`}
-                aria-pressed={guideOpen}
-                aria-expanded={guideOpen}
-                aria-controls="guide-panel"
-                onClick={(e) => {
-                  triggerHaptic('tap', { target: e.currentTarget });
-                  const nextOpen = !guideOpen;
-                  const nextTab: 'host' | 'guest' = isGuestContext ? 'guest' : 'host';
-                  setGuideOpen(nextOpen);
-                  if (nextOpen) {
-                    setGuideTab(nextTab);
-                    setCapsuleMoreOpen(false);
-                    sendTelemetry('guide_opened', { tab: nextTab });
-                  }
-                }}
-                data-testid="guide-toggle-btn"
-              >
-                <span aria-hidden="true">?</span>
-                <span>{t.guideToggle}</span>
-              </button>
-
-              <a
-                href="/mcp"
-                className={`btn-pill-ghost nav-mcp-link ${inMcpPage ? 'is-on' : ''}`}
-                aria-current={inMcpPage ? 'page' : undefined}
-                aria-label={t.navMcpAria}
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
-                    return;
-                  }
-                  e.preventDefault();
-                  triggerHaptic('tap', { target: e.currentTarget });
-                  if (inMcpPage) {
-                    navigateToHome();
-                  } else {
-                    navigateToMcp();
-                  }
-                }}
-                data-testid="nav-mcp-link"
-              >
-                {t.navMcpLabel}
-              </a>
-
-              {canShowSealLock && (
+          {(canShowExport || canShowKillSwitch || (canShowSealLock && capsuleLockInline)) && (
+            <div className="capsule-room-actions">
+              {capsuleLockInline && capsuleLockButton}
+              {canShowExport && (
                 <button
                   type="button"
-                  className={`btn-pill-ghost btn-seal-lock ${lockArmed ? 'is-on' : ''}`}
-                  aria-label={isPqLock ? (lockArmed ? t.pqEraseLockConfirm : t.pqEraseLockAria) : t.sealedLockAria}
-                  title={isPqLock ? t.pqEraseLockAria : t.sealedLockAria}
-                  aria-describedby={isPqLock ? 'pq-erase-lock-warning' : undefined}
-                  onClick={(e) => handleLockSpectator(e.currentTarget)}
-                  data-testid="seal-lock-btn"
+                  className="capsule-control capsule-export"
+                  onClick={(e) => handleExportMarkdown(e.currentTarget)}
+                  data-testid="export-md-btn"
                 >
-                  <LockSvg />
-                  <span>{isPqLock ? (lockArmed ? t.pqEraseLockConfirm : t.pqEraseLockBtn) : t.sealedLockBtn}</span>
+                  {t.exportMarkdown}
                 </button>
               )}
-            </div>
 
-            {inAnyRoom && activeCountdown && (
-              <div
-                className="countdown-pill"
-                role="timer"
-                aria-label={`${t.expiresIn}: ${activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}`}
-                data-testid={inHostRoom || inHostWatchRoom ? 'host-countdown' : 'guest-countdown'}
-              >
-                <span>{activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}</span>
-                <span
-                  className="countdown-progress"
-                  style={{ transform: `scaleX(${countdownRatio})` }}
-                  aria-hidden="true"
-                />
-              </div>
-            )}
-
-            {inAnyRoom && (
-              <div className="capsule-room-actions">
-                {canShowExport && (
+              {canShowKillSwitch && (
+                <>
                   <button
                     type="button"
-                    className="btn-pill-ghost"
-                    onClick={(e) => handleExportMarkdown(e.currentTarget)}
-                    data-testid="export-md-btn"
+                    className={`capsule-control btn-burn ${killArmed ? 'armed ar-btn-danger-armed' : ''}`}
+                    onClick={(e) => handleKillSwitchClick(e.currentTarget)}
+                    aria-label={ownerBurnAria}
+                    disabled={killDisabled}
+                    data-testid="kill-switch-btn"
                   >
-                    {t.exportMarkdown}
+                    {killButtonLabel}
                   </button>
-                )}
-
-                {canShowKillSwitch && (
-                  <>
-                    <button
-                      type="button"
-                      className={`btn-burn ${killArmed ? 'armed ar-btn-danger-armed' : ''}`}
-                      onClick={(e) => handleKillSwitchClick(e.currentTarget)}
-                      disabled={killDisabled}
-                      data-testid="kill-switch-btn"
-                    >
-                      {killButtonLabel}
-                    </button>
-                    <span className="sr-only" aria-live="polite">
-                      {killArmed ? t.burnConfirmLabel : ''}
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
+                  <span className="sr-only" aria-live="polite">
+                    {killArmed ? t.burnConfirmLabel : ''}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </header>
 
         {canShowSealLock && isPqLock && (
@@ -7520,7 +7504,6 @@ export function App() {
         </main>
 
         <footer className="ttl-footer">
-          {!inMcpPage && !inAnyRoom && !routeRoomId && <PublicAuditLinks locale={locale} />}
           <span>{t.safetyFooter}</span>
           <button
             ref={feedbackOpenBtnRef}
@@ -7536,6 +7519,7 @@ export function App() {
           >
             {t.feedbackOpenBtn}
           </button>
+          {!inAnyRoom && (routePathname === '/' || inMcpPage) && <PublicAuditLinks locale={locale} />}
         </footer>
 
         {feedbackModalOpen && (

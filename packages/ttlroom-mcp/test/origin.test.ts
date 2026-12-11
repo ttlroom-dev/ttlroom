@@ -176,6 +176,19 @@ describe('ttlroom-mcp origin allowlist & URL hygiene', () => {
     ).toThrow(/UNTRUSTED_ORIGIN/);
   });
 
+  it('checks Classic prompt keys when the link contains a checksum', () => {
+    const policy = resolveOriginPolicy({});
+    const knownKey = bytesToBase64Url(Uint8Array.from({ length: 32 }, (_, i) => i));
+    const link = buildWatchUrl('https://ttlroom.dev', roomId, token, knownKey);
+    // CRC-16/IBM-3740 of the canonical encoding of bytes 0 through 31.
+    expect(parseInviteUrl(link + '&kc=873b', policy.allowedOrigins)).toMatchObject({ ok: true, role: 'host' });
+    for (const checksum of ['', '0000', '873b&kc=873b']) {
+      expect(parseInviteUrl(link + '&kc=' + checksum, policy.allowedOrigins)).toMatchObject({
+        ok: false, code: 'INVITE_KEY_CHECK_FAILED',
+      });
+    }
+  });
+
   it('builds and parses keyless PQ Tier B (#g=&p=) invite URLs and rejects invalid PQ fragments', () => {
     const policy = resolveOriginPolicy({});
     const hostPin = bytesToBase64Url(crypto.randomBytes(32));

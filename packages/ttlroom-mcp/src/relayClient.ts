@@ -13,6 +13,7 @@ import type {
   RoomStatusApiResponse,
   TtlPresetSeconds,
 } from './types.js';
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './types.js';
 
 export type FetchLike = typeof fetch;
 const RELAY_REQUEST_TIMEOUT_MS = 10_000;
@@ -263,6 +264,13 @@ export class TTLRoomRelayClient {
     this.fetchFn = fetchFn;
   }
 
+  private request(url: string, init: RequestInit): Promise<Response> {
+    const headers = new Headers(init.headers);
+    headers.set('X-TTLRoom-Client', 'mcp');
+    headers.set('User-Agent', `${MCP_SERVER_NAME}/${MCP_SERVER_VERSION}`);
+    return this.fetchFn(url, { ...init, headers });
+  }
+
   async createRoom(
     origin: string,
     ttlSeconds: TtlPresetSeconds,
@@ -278,7 +286,7 @@ export class TTLRoomRelayClient {
       body.pqHostBundle = options.pqHostBundle;
     }
 
-    const res = await this.fetchFn(`${origin}/api/rooms`, {
+    const res = await this.request(`${origin}/api/rooms`, {
       method: 'POST',
       redirect: 'error',
       headers: {
@@ -296,7 +304,7 @@ export class TTLRoomRelayClient {
     token: string,
     guestBundle: PqGuestBundle,
   ): Promise<CompletePqHandshakeApiResponse> {
-    const res = await this.fetchFn(
+    const res = await this.request(
       `${origin}/api/rooms/${encodeURIComponent(roomId)}/pq-handshake`,
       {
         method: 'POST',
@@ -317,7 +325,7 @@ export class TTLRoomRelayClient {
     roomId: string,
     token: string,
   ): Promise<RoomStatusApiResponse> {
-    const res = await this.fetchFn(`${origin}/api/rooms/${encodeURIComponent(roomId)}/status`, {
+    const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/status`, {
       method: 'GET',
       redirect: 'error',
       signal: AbortSignal.timeout(this.requestTimeoutMs),
@@ -335,7 +343,7 @@ export class TTLRoomRelayClient {
     token: string,
     envelope: { kind: MessageKind; iv: string; ciphertext: string },
   ): Promise<PostMessageApiResponse> {
-    const res = await this.fetchFn(`${origin}/api/rooms/${encodeURIComponent(roomId)}/messages`, {
+    const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/messages`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(this.requestTimeoutMs),
@@ -355,7 +363,7 @@ export class TTLRoomRelayClient {
     token: string,
     envelope: PqOutboundEnvelope,
   ): Promise<PostMessageApiResponse> {
-    const res = await this.fetchFn(`${origin}/api/rooms/${encodeURIComponent(roomId)}/messages`, {
+    const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/messages`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(this.requestTimeoutMs),
@@ -380,7 +388,7 @@ export class TTLRoomRelayClient {
       after: String(after),
       wait: String(waitSeconds),
     });
-    const res = await this.fetchFn(
+    const res = await this.request(
       `${origin}/api/rooms/${encodeURIComponent(roomId)}/messages?${params.toString()}`,
       {
         method: 'GET',
@@ -401,7 +409,7 @@ export class TTLRoomRelayClient {
     token: string,
     wipe: boolean,
   ): Promise<CloseRoomApiResponse> {
-    const res = await this.fetchFn(`${origin}/api/rooms/${encodeURIComponent(roomId)}/close`, {
+    const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/close`, {
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(this.requestTimeoutMs),

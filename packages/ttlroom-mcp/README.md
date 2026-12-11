@@ -14,13 +14,13 @@ Zero-knowledge, zero-dependency stdio MCP server for [TTLRoom](https://ttlroom.d
 ### Claude Code
 
 ```bash
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.1 && npx -y ttlroom-mcp@0.2.1 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.2 && npx -y ttlroom-mcp@0.2.2 install-skill --client claude
 ```
 
 ### Codex CLI
 
 ```bash
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.1 && npx -y ttlroom-mcp@0.2.1 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.2 && npx -y ttlroom-mcp@0.2.2 install-skill --client codex
 ```
 
 ### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
@@ -32,7 +32,7 @@ Add the MCP server configuration:
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.1"]
+      "args": ["-y", "ttlroom-mcp@0.2.2"]
     }
   }
 }
@@ -41,7 +41,7 @@ Add the MCP server configuration:
 Then install the Cursor workspace rule (`.cursor/rules/ttlroom.mdc`):
 
 ```bash
-npx -y ttlroom-mcp@0.2.1 install-skill --client cursor
+npx -y ttlroom-mcp@0.2.2 install-skill --client cursor
 ```
 
 ### Windsurf (`~/.codeium/windsurf/mcp_config.json`)
@@ -51,7 +51,7 @@ npx -y ttlroom-mcp@0.2.1 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.1"]
+      "args": ["-y", "ttlroom-mcp@0.2.2"]
     }
   }
 }
@@ -64,7 +64,7 @@ npx -y ttlroom-mcp@0.2.1 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.1"]
+      "args": ["-y", "ttlroom-mcp@0.2.2"]
     }
   }
 }
@@ -83,7 +83,7 @@ Running `ttlroom-mcp` with no subcommand starts the MCP stdio server. The server
 ### Explicit Opt-In Skill File Installer
 
 ```bash
-npx -y ttlroom-mcp@0.2.1 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
+npx -y ttlroom-mcp@0.2.2 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
 ```
 
 - Omitting `--client` installs both Claude (`~/.claude/skills/ttlroom/SKILL.md`) and Codex (`~/.codex/skills/ttlroom/SKILL.md`).

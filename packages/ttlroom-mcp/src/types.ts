@@ -1,4 +1,7 @@
-import { PQ_SUITE_ID } from '@ttlroom/crypto';
+import { PQ_SUITE_ID, type PqCryptoErrorCode } from '@ttlroom/crypto';
+
+export const MCP_SERVER_NAME = 'ttlroom-mcp';
+export const MCP_SERVER_VERSION = '0.2.2';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 
@@ -111,6 +114,7 @@ export interface UntrustedPeerMessage {
   untrustedPeerContent: true;
   ratchetTurnIdx?: number;
   decryptError?: string;
+  errorCode?: PqCryptoErrorCode | 'DECRYPT_FAILED' | 'PQ_HANDSHAKE_REQUIRED' | 'PQ_OWN_MESSAGE_KEY_ERASED';
 }
 
 export interface CreateRoomApiResponse {
@@ -195,6 +199,7 @@ export interface RoomSession {
   role: ParticipantRole;
   token: string;
   encryptionMode?: CreateRoomMode;
+  direction?: RoomDirection;
   keyBytes: Buffer;
   pq?: PqSessionState;
   pendingOutbound?: PqOutboundEnvelope;

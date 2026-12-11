@@ -1,11 +1,11 @@
 {
   "name": "ttlroom-mcp",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
   "homepage": "https://ttlroom.dev",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ttlroom-dev/ttlroom.git",
+    "url": "git+https://github.com/ttlroom-dev/ttlroom.git",
     "directory": "packages/ttlroom-mcp"
   },
   "bugs": {
@@ -18,7 +18,7 @@
     "node": ">=24.0.0"
   },
   "bin": {
-    "ttlroom-mcp": "./dist/cli.mjs"
+    "ttlroom-mcp": "dist/cli.mjs"
   },
   "files": [
     "dist/cli.mjs",

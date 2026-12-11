@@ -44,6 +44,18 @@ export function isValidRoomKey(key: string): boolean {
   return hasDecodedLength(key, KEY_BYTE_LENGTH);
 }
 
+/** CRC-16/IBM-3740 of the canonical base64url key, for detecting Classic invite typos. */
+export function e2eeKeyChecksum(keyB64u: string): string {
+  let crc = 0xffff;
+  for (let i = 0; i < keyB64u.length; i += 1) {
+    crc ^= keyB64u.charCodeAt(i) << 8;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = ((crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0)) & 0xffff;
+    }
+  }
+  return crc.toString(16).padStart(4, '0');
+}
+
 export function buildE2eeAad(roomId: string, role: string, kind: string): Uint8Array<ArrayBuffer> {
   return textEncoder.encode(`${roomId}:${role}:${kind}`);
 }

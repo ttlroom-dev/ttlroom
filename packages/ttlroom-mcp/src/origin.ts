@@ -1,3 +1,4 @@
+import { e2eeKeyChecksum } from '@ttlroom/crypto';
 import {
   base64UrlToBytes,
   isValidCapabilityToken,
@@ -17,6 +18,7 @@ export type InviteParseErrorCode =
   | 'INVALID_ROOM_ID'
   | 'MISSING_FRAGMENT'
   | 'INVALID_FRAGMENT'
+  | 'INVITE_KEY_CHECK_FAILED'
   | 'UNSUPPORTED_ENCRYPTION_MODE';
 
 export type ParsedInviteResult =
@@ -332,6 +334,16 @@ export function parseInviteUrl(
       ok: false,
       code: 'INVALID_FRAGMENT',
       message: 'inviteUrl key (k=...) must decode to exactly 32 bytes',
+    };
+  }
+
+  const checksums = params.getAll('kc');
+  if (checksums.length > 0 && (checksums.length !== 1 || checksums[0] !== e2eeKeyChecksum(rawKey))) {
+    keyBytes.fill(0);
+    return {
+      ok: false,
+      code: 'INVITE_KEY_CHECK_FAILED',
+      message: 'Classic invite key checksum mismatch. Copy the complete URL again, including &kc=.',
     };
   }
 

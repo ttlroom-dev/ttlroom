@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { CANONICAL_SKILL_MD } from '../src/skill';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CANONICAL_SKILL_V3_BYTES = 8466;
+const CANONICAL_SKILL_V3_BYTES = 9005;
 const CANONICAL_SKILL_V3_SHA256 =
-  '24f08c4943e64197db5f09ae43a53b97ddfac799a35d542583d5ca0eb8292532';
+  'c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
   it('ships exact canonical SKILL.md v3 bytes and SHA-256 digest', () => {

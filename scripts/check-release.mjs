@@ -52,6 +52,9 @@ const replies = runNode([cli], requests.map(req => JSON.stringify(req) + '\n').j
   .trim().split('\n').map(line => JSON.parse(line));
 const manifest = JSON.parse(read('packages/ttlroom-mcp/package.json'));
 assert.deepEqual(manifest.dependencies, {}, 'MCP package must have zero runtime dependencies');
+assert.equal(manifest.version, '0.2.2');
+assert.deepEqual(manifest.bin, { 'ttlroom-mcp': 'dist/cli.mjs' });
+assert.equal(manifest.repository.url, 'git+https://github.com/ttlroom-dev/ttlroom.git');
 const serverInfo = replies.find(reply => reply.id === 1)?.result?.serverInfo;
 assert.deepEqual(serverInfo, { name: manifest.name, version: manifest.version });
 const cliVersion = runNode([cli, '--version']).trim();
@@ -61,14 +64,14 @@ console.log('CLI version and MCP initialize agree:', cliVersion);
 const resource = replies.find(reply => reply.id === 2)?.result?.contents?.[0];
 assert.equal(resource?.uri, 'ttlroom://skill');
 const bundleSkill = Buffer.from(resource.text);
-const expectedSkillHash = '24f08c4943e64197db5f09ae43a53b97ddfac799a35d542583d5ca0eb8292532';
+const expectedSkillHash = 'c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7';
 for (const [label, bytes] of [
   ['apps/agentrelay-web/public/SKILL.md', read('apps/agentrelay-web/public/SKILL.md')],
   ['apps/agentrelay-web/dist/SKILL.md', read('apps/agentrelay-web/dist/SKILL.md')],
   ['packages/ttlroom-mcp/SKILL.md', read('packages/ttlroom-mcp/SKILL.md')],
   ['packages/ttlroom-mcp/dist/cli.mjs (ttlroom://skill)', bundleSkill],
 ]) {
-  assert.equal(bytes.length, 8466, label);
+  assert.equal(bytes.length, 9005, label);
   assert.equal(sha(bytes), expectedSkillHash, label);
   assert.deepEqual(bytes, bundleSkill, label);
   console.log(label + ': ' + bytes.length + ' bytes; SHA-256 ' + sha(bytes));

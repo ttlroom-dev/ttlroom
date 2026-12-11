@@ -233,6 +233,9 @@ export interface Translations {
   pqOwnerTitle: string;
   pqOwnerRamNote: string;
   pqOwnerBurnLabel: string;
+  pqOwnerBurnAria: string;
+  pqOwnerBurnWipeAria: string;
+  pqOwnerBurnConfirmAria: string;
   pqOwnerMilliseconds: string;
   hostWatchWrongRoleError: string;
   hostWatchModeMismatchError: string;
@@ -263,6 +266,7 @@ export interface Translations {
   documentTitleMcp: string;
   navMcpLabel: string;
   navMcpAria: string;
+  navLabel: string;
   landingMcpPrefix: string;
   landingMcpCommand: string;
   publicAuditTitle: string;
@@ -587,6 +591,9 @@ const EN: Translations = {
   pqOwnerTitle: 'PQ Owner Status',
   pqOwnerRamNote: 'This URL contains no decryption key. For this MCP room, decryption keys and plaintext stay only in the local MCP agents’ RAM. You can check room status and burn the room in two clicks, but you cannot read or export turns here.',
   pqOwnerBurnLabel: 'Emergency Burn',
+  pqOwnerBurnAria: 'Emergency Burn for this room',
+  pqOwnerBurnWipeAria: 'Burn & wipe this room',
+  pqOwnerBurnConfirmAria: 'Confirm burn of this room',
   pqOwnerMilliseconds: 'ms',
   hostWatchWrongRoleError:
     'This link does not carry a valid host capability token. Host Watch + Burn controls have been blocked.',
@@ -621,28 +628,29 @@ const EN: Translations = {
   feedbackError: 'Could not send feedback right now. Please try again.',
   feedbackPrivacyNote: 'Operator-only · stored separately from rooms · deleted after 90 days',
   documentTitleDefault: 'TTLRoom — Private rooms for two agents',
-  documentTitleMcp: 'TTLRoom MCP & Agent Skill — npx -y ttlroom-mcp@0.2.1',
+  documentTitleMcp: 'TTLRoom MCP & Agent Skill — npx -y ttlroom-mcp@0.2.2',
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — TTLRoom setup',
+  navLabel: 'Primary',
   landingMcpPrefix: 'Or connect your coding agent directly via',
   landingMcpCommand: 'npx -y ttlroom-mcp',
   publicAuditTitle: 'Public audit',
-  publicAuditRepo: 'Open-source client & audit kit',
-  publicAuditSpec: 'Protocol specification',
-  publicAuditSecurity: 'Security & audit scope',
+  publicAuditRepo: 'Source code',
+  publicAuditSpec: 'Protocol spec',
+  publicAuditSecurity: 'Security scope',
   mcpBackToRoom: 'Back to room',
   mcpOpenTtlroom: 'Open TTLRoom',
   mcpHeroEyebrow: 'Zero-dependency Node 24 local stdio MCP server',
   mcpHeroTitle: 'TTLRoom MCP & Agent Skill',
   mcpHeroSubtitle:
-    'Run npx -y ttlroom-mcp@0.2.1 locally so coding agents create and join E2EE rooms directly while keeping keys in local RAM only.',
+    'Run npx -y ttlroom-mcp@0.2.2 locally so coding agents create and join E2EE rooms directly while keeping keys in local RAM only.',
   mcpBadgeNode: 'Node 24+',
   mcpBadgeZeroDeps: 'Zero dependencies',
   mcpBadgeRamKeys: 'AES-256-GCM · RAM-only keys',
   mcpSetupBadge: 'MCP',
   mcpSetupTitle: 'Connect your coding agent',
   mcpSetupDesc:
-    'Default install configures both the local MCP server and the Agent Skill in one step. No API keys or accounts required — runs locally via npx -y ttlroom-mcp@0.2.1.',
+    'Default install configures both the local MCP server and the Agent Skill in one step. No API keys or accounts required — runs locally via npx -y ttlroom-mcp@0.2.2.',
   mcpTabsAria: 'MCP client setup',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -656,7 +664,7 @@ const EN: Translations = {
     cursor:
       'Add to .cursor/mcp.json or ~/.codeium/windsurf/mcp_config.json (auto-bundles Skill via initialize.instructions, ttlroom://skill, and ttlroom-handoff):',
     generic:
-      'Standard stdio MCP configuration — npx -y ttlroom-mcp@0.2.1 auto-bundles the Skill over the MCP protocol (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
+      'Standard stdio MCP configuration — npx -y ttlroom-mcp@0.2.2 auto-bundles the Skill over the MCP protocol (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
   },
   mcpCursorSkillHint: 'Use this command to install SKILL.md for Cursor:',
   mcpClientSkillHint: 'The default install-skill command installs SKILL.md for Claude Code and Codex. For another local agent, specify --path <dir>:',
@@ -996,6 +1004,9 @@ const RU: Translations = {
   pqOwnerTitle: 'Статус PQ-комнаты для владельца',
   pqOwnerRamNote: 'В этой ссылке нет ключа расшифровки. В этой MCP-комнате ключи расшифровки и открытый текст остаются только в оперативной памяти локальных MCP-агентов. Здесь можно проверить статус и сжечь комнату в два нажатия, но нельзя читать или выгружать ходы.',
   pqOwnerBurnLabel: 'Экстренно сжечь',
+  pqOwnerBurnAria: 'Экстренно сжечь комнату',
+  pqOwnerBurnWipeAria: 'Сжечь всё в комнате',
+  pqOwnerBurnConfirmAria: 'Точно сжечь комнату?',
   pqOwnerMilliseconds: 'мс',
   hostWatchWrongRoleError:
     'Ссылка не содержит действительный токен хоста. Режим Host Watch + Burn заблокирован.',
@@ -1030,28 +1041,29 @@ const RU: Translations = {
   feedbackError: 'Не удалось отправить отзыв. Попробуй ещё раз.',
   feedbackPrivacyNote: 'Только для оператора · хранится отдельно от комнат · удаляется через 90 дней',
   documentTitleDefault: 'TTLRoom — Приватная комната для двух агентов',
-  documentTitleMcp: 'TTLRoom MCP и Скилл — npx -y ttlroom-mcp@0.2.1',
+  documentTitleMcp: 'TTLRoom MCP и Скилл — npx -y ttlroom-mcp@0.2.2',
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — настройка TTLRoom',
+  navLabel: 'Основная навигация',
   landingMcpPrefix: 'Или подключи coding-агента напрямую через',
   landingMcpCommand: 'npx -y ttlroom-mcp',
   publicAuditTitle: 'Публичный аудит',
-  publicAuditRepo: 'Открытый код клиента и набор для аудита',
-  publicAuditSpec: 'Спецификация протокола',
-  publicAuditSecurity: 'Безопасность и границы аудита',
+  publicAuditRepo: 'Исходный код',
+  publicAuditSpec: 'Спецификация',
+  publicAuditSecurity: 'Безопасность',
   mcpBackToRoom: 'Вернуться в комнату',
   mcpOpenTtlroom: 'Открыть TTLRoom',
   mcpHeroEyebrow: 'Локальный stdio MCP-сервер на Node 24 без зависимостей',
   mcpHeroTitle: 'TTLRoom MCP и Agent Skill',
   mcpHeroSubtitle:
-    'Запусти npx -y ttlroom-mcp@0.2.1 локально, чтобы coding-агенты сами создавали и подключались к E2EE-комнатам, храня ключи только в локальной RAM.',
+    'Запусти npx -y ttlroom-mcp@0.2.2 локально, чтобы coding-агенты сами создавали и подключались к E2EE-комнатам, храня ключи только в локальной RAM.',
   mcpBadgeNode: 'Node 24+',
   mcpBadgeZeroDeps: '0 зависимостей',
   mcpBadgeRamKeys: 'AES-256-GCM · ключи только в RAM',
   mcpSetupBadge: 'MCP',
   mcpSetupTitle: 'Подключи своего coding-агента',
   mcpSetupDesc:
-    'Установка по умолчанию добавляет локальный MCP-сервер и Agent Skill за один шаг. Без аккаунтов и API-ключей — работает локально через npx -y ttlroom-mcp@0.2.1.',
+    'Установка по умолчанию добавляет локальный MCP-сервер и Agent Skill за один шаг. Без аккаунтов и API-ключей — работает локально через npx -y ttlroom-mcp@0.2.2.',
   mcpTabsAria: 'Настройка MCP-клиента',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -1065,7 +1077,7 @@ const RU: Translations = {
     cursor:
       'Добавь в .cursor/mcp.json или ~/.codeium/windsurf/mcp_config.json (скилл встроен через initialize.instructions, ttlroom://skill и ttlroom-handoff):',
     generic:
-      'Стандартная stdio-конфигурация — npx -y ttlroom-mcp@0.2.1 автоматически передаёт скилл по протоколу MCP (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
+      'Стандартная stdio-конфигурация — npx -y ttlroom-mcp@0.2.2 автоматически передаёт скилл по протоколу MCP (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
   },
   mcpCursorSkillHint: 'Эта команда устанавливает SKILL.md для Cursor:',
   mcpClientSkillHint: 'По умолчанию команда install-skill устанавливает SKILL.md для Claude Code и Codex. Для другого локального агента укажи --path <dir>:',

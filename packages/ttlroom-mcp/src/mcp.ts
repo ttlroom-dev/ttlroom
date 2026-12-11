@@ -15,8 +15,9 @@ import {
   type ToolRuntimeOptions,
 } from './tools.js';
 
-export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.2.1';
+import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './types.js';
+
+export { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './types.js';
 export const DEFAULT_MAX_FRAME_BYTES = 262_144; // 256 KiB
 export const MCP_DIAGNOSTIC_INTERNAL_ERROR = 'MCP_INTERNAL_ERROR';
 
