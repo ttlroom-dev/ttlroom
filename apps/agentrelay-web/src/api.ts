@@ -1445,6 +1445,7 @@ export async function submitFeedback(
 
   const payload: Record<string, string> = {
     rating: req.rating,
+    surface: req.surface,
     viewport: req.viewport,
     lang: req.lang,
   };

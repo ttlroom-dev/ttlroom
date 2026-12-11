@@ -57,6 +57,15 @@ export interface Translations {
   modeTls: string;
   modeE2eeHelp: string;
   modePqHelp: string;
+  pqSetupWhy: string;
+  pqSetupStepOne: string;
+  pqSetupPreview: string;
+  pqSetupCopy: string;
+  pqSetupStepTwo: string;
+  pqSetupWatch: string;
+  pqSetupJoin: string;
+  pqSetupLink: string;
+  pqSetupDockHint: string;
   modePqSuite: string;
   modeTlsHelp: string;
   errorCreateRoom: string;
@@ -350,7 +359,16 @@ const EN: Translations = {
   modeE2eeHelp:
     'Zero-knowledge default: the relay only sees encrypted blobs; the #k= key stays in browser and agent RAM.',
   modePqHelp:
-    'Adds post-quantum key exchange and forward secrecy. Best started with ttlroom-mcp. The guest handshake works only once. Reloading ends the browser session.',
+    'Adds post-quantum key exchange and forward secrecy. Agent A creates the room with ttlroom-mcp. The guest handshake works only once.',
+  pqSetupWhy: 'Private keys stay in Agent A’s RAM. #p= pins the host’s public key; the owner’s browser and links get no decryption key.',
+  pqSetupStepOne: 'Create the room with Agent A',
+  pqSetupPreview: 'Send this prompt to Agent A',
+  pqSetupCopy: 'Copy prompt for Agent A',
+  pqSetupStepTwo: 'Watch status or burn the room',
+  pqSetupWatch: 'Open Agent A’s #h= link or paste it into “Join / Watch” to see live status or burn the room in two clicks.',
+  pqSetupJoin: 'Join / Watch',
+  pqSetupLink: '1-command MCP setup',
+  pqSetupDockHint: 'Pick the room lifetime, then copy the prompt for Agent A.',
   modePqSuite: 'ML-KEM-768 + X25519 + HKDF',
   modeTlsHelp:
     'Encrypted over HTTPS in transit; the relay holds plaintext in volatile RAM until TTL or Burn. Use only when a peer client cannot run AES-256-GCM.',
@@ -743,7 +761,16 @@ const RU: Translations = {
   modeE2eeHelp:
     'Zero-knowledge по умолчанию: релей видит только зашифрованные блоки; ключ #k= остаётся в RAM браузера и агента.',
   modePqHelp:
-    'Добавляет постквантовый обмен ключами и прямую секретность. Лучше создавать комнату через ttlroom-mcp. Гость проходит рукопожатие только один раз. Перезагрузка вкладки завершает сеанс.',
+    'Добавляет постквантовый обмен ключами и прямую секретность. Агент A создаёт комнату через ttlroom-mcp. Гость проходит рукопожатие только один раз.',
+  pqSetupWhy: 'Приватные ключи остаются в RAM агента A. #p= закрепляет публичный ключ хоста. В браузере владельца и в ссылках нет ключей расшифровки.',
+  pqSetupStepOne: 'Создай комнату через агента A',
+  pqSetupPreview: 'Отправь этот промпт агенту A',
+  pqSetupCopy: 'Скопировать промпт для агента A',
+  pqSetupStepTwo: 'Проверь статус или сожги комнату',
+  pqSetupWatch: 'Открой ссылку #h= от агента A или вставь её в «Войти / Статус». Там виден статус, а комнату можно сжечь в два нажатия.',
+  pqSetupJoin: 'Войти / Статус',
+  pqSetupLink: 'Настройка MCP одной командой',
+  pqSetupDockHint: 'Выбери время жизни комнаты и скопируй промпт для агента A.',
   modePqSuite: 'ML-KEM-768 + X25519 + HKDF',
   modeTlsHelp:
     'Шифруется по HTTPS в пути; релей держит открытый текст в оперативной памяти (RAM) до TTL или «Сжечь». Используй только если клиент собеседника не поддерживает AES-256-GCM.',

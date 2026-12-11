@@ -46,7 +46,6 @@ import {
   PqRatchetSession,
   completePqGuestHandshake,
   completePqHostHandshake,
-  generatePqHostHandshake,
   isValidPqHostPin,
   verifyPqHostPinOrThrow,
 } from './pqCrypto';
@@ -56,6 +55,7 @@ import {
   MCP_CLIENT_IDS,
   MCP_CLIENT_SKILL_COMMANDS,
   buildAgentPrompt,
+  buildPqHostSetupPrompt,
   MAX_ROOM_TOPIC_LENGTH,
   buildGuestInviteUrl,
   extractRoomIdFromPath,
@@ -73,6 +73,7 @@ import {
   type DecryptedRoomMessage,
   type EncryptionMode,
   type FeedbackRating,
+  type FeedbackSurface,
   type FeedbackTag,
   type FeedbackViewport,
   type GuestInviteParams,
@@ -234,7 +235,7 @@ function readStoredTheme(): Theme {
   return 'light';
 }
 
-function writePreference(key: string, legacyKey: string, value: string, migrateOnly = false): void {
+function persistPreference(key: string, legacyKey: string, value: string, migrateOnly = false): void {
   try {
     if (migrateOnly && window.localStorage.getItem(legacyKey) === null) return;
     window.localStorage.setItem(key, value);
@@ -557,13 +558,14 @@ function GuidePanel({ locale, activeTab, onTabChange, onClose }: GuidePanelProps
 
 interface FeedbackCardProps {
   locale: Locale;
+  surface: FeedbackSurface;
   mode: 'inline' | 'modal';
   contextKey: string;
   onClose?: () => void;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
-function FeedbackCard({ locale, mode, contextKey, onClose, headingRef }: FeedbackCardProps) {
+function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }: FeedbackCardProps) {
   const t = getTranslations(locale);
   const [rating, setRating] = useState<FeedbackRating | null>(null);
   const [selectedTag, setSelectedTag] = useState<FeedbackTag | null>(null);
@@ -634,6 +636,7 @@ function FeedbackCard({ locale, mode, contextKey, onClose, headingRef }: Feedbac
     try {
       const res = await submitFeedback({
         rating,
+        surface,
         tag: selectedTag ?? undefined,
         note: note || undefined,
         viewport,
@@ -2955,6 +2958,7 @@ function GuestInviteView({
       {roomStatus && !loading && !wrongRole && isTerminal && !feedbackModalOpen && (
         <FeedbackCard
           locale={locale}
+          surface={isWiped ? 'post_wipe' : 'post_room'}
           mode="inline"
           contextKey={`guest-term:${invite.roomId}:${inviteGeneration}`}
         />
@@ -3383,6 +3387,7 @@ function HostWatchView({
           {!feedbackModalOpen && (
             <FeedbackCard
               locale={locale}
+              surface="post_wipe"
               mode="inline"
               contextKey={`host-watch-wiped:${watch.roomId}:${watchGeneration}`}
             />
@@ -3503,6 +3508,7 @@ function HostWatchView({
             !feedbackModalOpen && (
               <FeedbackCard
                 locale={locale}
+                surface="post_room"
                 mode="inline"
                 contextKey={`host-watch-term:${watch.roomId}:${watchGeneration}`}
               />
@@ -3859,6 +3865,77 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
   );
 }
 
+function PqHostSetup({ locale, ttlMinutes, direction, topic, onMcpLink }: {
+  locale: Locale;
+  ttlMinutes: TtlMinutes;
+  direction: RoomDirection;
+  topic: string;
+  onMcpLink: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
+}) {
+  const t = getTranslations(locale);
+  const prompt = buildPqHostSetupPrompt({ locale, ttlSeconds: ttlMinutes * 60, direction, topic });
+  const [copyStatus, setCopyStatus] = useState<'copied' | 'fallback' | null>(null);
+  const copyGeneration = useRef(0);
+
+  useLayoutEffect(() => {
+    setCopyStatus(null);
+    return () => { copyGeneration.current += 1; };
+  }, [prompt]);
+
+  const copyPrompt = async () => {
+    const generation = ++copyGeneration.current;
+    const result = await copyToClipboard(prompt);
+    if (copyGeneration.current === generation) setCopyStatus(result.ok ? 'copied' : 'fallback');
+  };
+
+  return (
+    <section className="pq-host-setup" aria-labelledby="pq-setup-step-one" data-testid="pq-host-setup">
+      <p className="pq-setup-why">{t.pqSetupWhy}</p>
+      <ol className="pq-setup-steps">
+        <li>
+          <h2 id="pq-setup-step-one">{t.pqSetupStepOne}</h2>
+          <p id="pq-setup-preview-label">{t.pqSetupPreview}</p>
+          <pre
+            tabIndex={0}
+            aria-labelledby="pq-setup-preview-label"
+            data-testid="pq-setup-prompt"
+          >
+            {prompt}
+          </pre>
+          <button
+            type="button"
+            className="btn-copy primary"
+            onClick={() => void copyPrompt()}
+            data-testid="pq-setup-copy-btn"
+          >
+            {t.pqSetupCopy}
+          </button>
+          <span className="pq-setup-copy-status" role="status">
+            {copyStatus === 'copied' ? t.copiedShort : copyStatus === 'fallback' ? t.clipboardFallbackNotice : ''}
+          </span>
+          {copyStatus === 'fallback' && (
+            <textarea
+              className="manual-copy-textarea"
+              aria-labelledby="pq-setup-preview-label"
+              data-testid="pq-setup-manual-copy"
+              value={prompt}
+              readOnly
+              onFocus={(e) => e.currentTarget.select()}
+            />
+          )}
+        </li>
+        <li>
+          <h2>{t.pqSetupStepTwo}</h2>
+          <p>{t.pqSetupWatch}</p>
+          <a href="/mcp" onClick={onMcpLink} data-testid="pq-setup-mcp-link">
+            {t.pqSetupLink} <span aria-hidden="true">→</span>
+          </a>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
 export function App() {
   const [locale, setLocale] = useState<Locale>(readStoredLocale);
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
@@ -3985,7 +4062,11 @@ export function App() {
   const keyScrambleTimerRef = useRef<number | null>(null);
 
   // Host Active Room state
-  const [hostSession, setHostSession] = useState<HostSession | null>(readStoredHostSession);
+  const [hostSession, setHostSession] = useState<HostSession | null>(() => {
+    const importedMode = initialRoomEntry.hostWatch?.encryptionMode ?? initialRoomEntry.guest?.encryptionMode;
+    if (importedMode === 'pq_e2ee' || (!importedMode && extractRoomIdFromPath(routePathname))) return null;
+    return readStoredHostSession();
+  });
   const [hostSessionGen, setHostSessionGen] = useState<number>(() => (hostSession ? 1 : 0));
   const hostSessionGenRef = useRef<number>(hostSession ? 1 : 0);
   const [hostMessages, setHostMessages] = useState<DecryptedRoomMessage[]>([]);
@@ -4064,20 +4145,28 @@ export function App() {
   const recoveryTrackedKeyRef = useRef<string | null>(null);
 
   const t = getTranslations(locale);
+  const importedMode = activeHostWatch?.encryptionMode ?? activeGuestInvite?.encryptionMode;
+  // PQ settings are tab-local. A scrubbed room URL with no known mode also cannot persist preferences.
+  const allowPreferenceWrites = importedMode
+    ? importedMode !== 'pq_e2ee'
+    : encryptionMode !== 'pq_e2ee' && !extractRoomIdFromPath(routePathname);
+  const writePreference = (key: string, legacyKey: string, value: string) => {
+    if (allowPreferenceWrites) persistPreference(key, legacyKey, value);
+  };
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    writePreference(LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY, locale, true);
-  }, [locale]);
+    if (allowPreferenceWrites) persistPreference(LOCALE_STORAGE_KEY, LEGACY_LOCALE_STORAGE_KEY, locale, true);
+  }, [locale, allowPreferenceWrites]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    writePreference(THEME_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, theme, true);
+    if (allowPreferenceWrites) persistPreference(THEME_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, theme, true);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', theme === 'dark' ? '#121316' : '#fbfbfd');
     }
-  }, [theme]);
+  }, [theme, allowPreferenceWrites]);
 
   // Cleanup key chip scramble timer and RAM-only PQ secrets on unmount
   useEffect(() => {
@@ -4484,7 +4573,7 @@ export function App() {
   }, [replaceActiveGuestInvite, replaceActiveHostWatch]);
 
   useEffect(() => {
-    if (!extractRoomIdFromPath(routePathname)) writeStoredHostSession(hostSession);
+    if (hostSession && !extractRoomIdFromPath(routePathname)) writeStoredHostSession(hostSession);
   }, [hostSession, routePathname]);
 
   useEffect(() => {
@@ -5254,7 +5343,7 @@ export function App() {
   );
 
   const handleCreateRoom = async (ttlMinutes: TtlMinutes, targetEl?: HTMLElement | null) => {
-    if (!isDurationUnlocked(ttlMinutes) || creatingRoom) {
+    if (encryptionMode === 'pq_e2ee' || !isDurationUnlocked(ttlMinutes) || creatingRoom) {
       return;
     }
 
@@ -5276,31 +5365,16 @@ export function App() {
     setCapsuleMoreOpen(false);
     wipeHostPqSecrets();
 
-    let createdPqPending: PqHostPendingHandshake | null = null;
     try {
       const localKey = encryptionMode === 'e2ee' ? generateRoomKey() : '';
-      if (encryptionMode === 'pq_e2ee') {
-        createdPqPending = await generatePqHostHandshake(() => hostSessionGenRef.current !== createGen);
-        if (hostSessionGenRef.current !== createGen) {
-          createdPqPending.wipe();
-          createdPqPending = null;
-          return;
-        }
-        pqHostPendingRef.current = createdPqPending;
-      }
 
       const created = await createRoom({
         ttlMinutes,
         encryptionMode,
         direction,
-        ...(createdPqPending ? { pqHostBundle: createdPqPending.hostBundle } : {}),
       });
 
       if (hostSessionGenRef.current !== createGen) {
-        if (createdPqPending) {
-          createdPqPending.wipe();
-          createdPqPending = null;
-        }
         return;
       }
 
@@ -5310,14 +5384,6 @@ export function App() {
         guestToken: created.guestToken,
         spectatorToken: created.spectatorToken,
         key: localKey,
-        ...(createdPqPending
-          ? {
-              pqHostPin: createdPqPending.hostPinB64Url,
-              pqHandshakeState: created.pqHandshakeState ?? 'awaiting_guest',
-              pqHostBundle: created.pqHostBundle ?? createdPqPending.hostBundle,
-              pqGuestBundle: null,
-            }
-          : {}),
         encryptionMode: created.encryptionMode,
         direction: created.direction,
         topic: topic.trim(),
@@ -5331,7 +5397,6 @@ export function App() {
         hostConnected: false,
         guestConnected: false,
       };
-      createdPqPending = null;
 
       const initialHostPrompt = session.encryptionMode === 'pq_e2ee' ? null : buildAgentPrompt({
         locale,
@@ -5376,10 +5441,6 @@ export function App() {
         sendTelemetry('host_prompt_copied', { source: 'auto' });
       }
     } catch (err) {
-      if (createdPqPending) {
-        createdPqPending.wipe();
-        if (pqHostPendingRef.current === createdPqPending) pqHostPendingRef.current = null;
-      }
       if (hostSessionGenRef.current !== createGen) {
         return;
       }
@@ -5744,6 +5805,7 @@ export function App() {
     setHostWatchSealed(true);
     setGuestSealed(true);
     setGuestSpectatorVisible(false);
+    if (hostSession) writeStoredHostSession(null);
     setHostSession(null);
     setHostMessages([]);
     replaceActiveGuestInvite(null, {
@@ -5912,6 +5974,26 @@ export function App() {
   );
   const inHostRoom = Boolean(!inMcpPage && !routeRoomId && hostSession);
   const inAnyRoom = inHostRoom || inGuestRoom || inHostWatchRoom;
+  let feedbackSurface: FeedbackSurface = 'landing';
+  if (inMcpPage) {
+    feedbackSurface = 'mcp';
+  } else if (inHostWatchRoom || inGuestRoom || inHostRoom) {
+    const room = inHostWatchRoom
+      ? hostWatchStatusSnapshot
+      : inGuestRoom ? guestStatusSnapshot : hostSession;
+    const status = inHostWatchRoom
+      ? hostWatchEffectiveStatus
+      : inGuestRoom ? guestEffectiveStatus : hostEffectiveStatus;
+    if (room?.wiped) {
+      feedbackSurface = 'post_wipe';
+    } else if (status === 'closed' || status === 'expired') {
+      feedbackSurface = 'post_room';
+    } else {
+      feedbackSurface = inHostWatchRoom ? 'owner_status' : inGuestRoom ? 'guest_room' : 'host_room';
+    }
+  } else if (routeRoomId) {
+    feedbackSurface = 'room';
+  }
 
   // Fable P2-8: Sync document.title with active route (/mcp vs / and /r/) and locale.
   useEffect(() => {
@@ -6765,6 +6847,7 @@ export function App() {
                   {!feedbackModalOpen && (
                     <FeedbackCard
                       locale={locale}
+                      surface="post_wipe"
                       mode="inline"
                       contextKey={`host-wiped:${hostSession.roomId}:${hostSessionGen}`}
                     />
@@ -7111,6 +7194,7 @@ export function App() {
                     !feedbackModalOpen && (
                       <FeedbackCard
                         locale={locale}
+                        surface="post_room"
                         mode="inline"
                         contextKey={`host-term:${hostSession.roomId}:${hostSessionGen}`}
                       />
@@ -7135,7 +7219,7 @@ export function App() {
 
               {guideOpen && (
                 <div className="guide-inline-hint" data-testid="guide-hint-dock">
-                  {t.hintLandingDock}
+                  {encryptionMode === 'pq_e2ee' ? t.pqSetupDockHint : t.hintLandingDock}
                 </div>
               )}
 
@@ -7143,19 +7227,21 @@ export function App() {
               <div className="control-dock" data-testid="control-dock">
                 <TtlSelector value={selectedTtl} onChange={setSelectedTtl} labels={t} />
 
-                <button
-                  type="button"
-                  className="open-room-btn"
-                  disabled={creatingRoom}
-                  onClick={(e) => void handleCreateRoom(selectedTtl, e.currentTarget)}
-                  data-testid="open-room-btn"
-                >
-                  <span>{creatingRoom ? t.creatingRoom : t.openRoomCta}</span>
-                  <span className="cta-dot" aria-hidden="true" />
-                </button>
+                {encryptionMode !== 'pq_e2ee' && (
+                  <button
+                    type="button"
+                    className="open-room-btn"
+                    disabled={creatingRoom}
+                    onClick={(e) => void handleCreateRoom(selectedTtl, e.currentTarget)}
+                    data-testid="open-room-btn"
+                  >
+                    <span>{creatingRoom ? t.creatingRoom : t.openRoomCta}</span>
+                    <span className="cta-dot" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
-              {createError && (
+              {createError && encryptionMode !== 'pq_e2ee' && (
                 <div
                   className="ttl-banner danger"
                   style={{ maxWidth: '780px' }}
@@ -7181,7 +7267,7 @@ export function App() {
                     }}
                     data-testid="join-room-toggle"
                   >
-                    <span>{t.joinRoomTrigger}</span>
+                    <span>{encryptionMode === 'pq_e2ee' ? t.pqSetupJoin : t.joinRoomTrigger}</span>
                     <ChevronSvg />
                   </button>
 
@@ -7372,51 +7458,63 @@ export function App() {
                 )}
               </div>
 
-              {/* Quiet Visual Zero-Knowledge Micro-Strip */}
-              <div className="zk-strip" data-testid="zk-strip">
-                <div className="zk-nodes">
-                  <div className="zk-node">
-                    <span aria-hidden="true">○</span>
-                    <span>{t.zkNodeYou}</span>
-                  </div>
-                  <div className="zk-line" aria-hidden="true">
-                    <span className="zk-packet" />
-                  </div>
-                  <div className="zk-node">
-                    <span style={{ color: 'var(--ttl-emerald-dot)' }} aria-hidden="true">
-                      ●
-                    </span>
-                    <span>{t.zkNodeRelay}</span>
-                  </div>
-                  <div className="zk-line delayed" aria-hidden="true">
-                    <span className="zk-packet" />
-                  </div>
-                  <div className="zk-node">
-                    <span>{t.zkNodeThem}</span>
-                    <span aria-hidden="true">○</span>
-                  </div>
-                </div>
+              {encryptionMode === 'pq_e2ee' ? (
+                <PqHostSetup
+                  locale={locale}
+                  ttlMinutes={selectedTtl}
+                  direction={direction}
+                  topic={topic}
+                  onMcpLink={handleMcpLink}
+                />
+              ) : (
+                <>
+                  {/* Quiet Visual Zero-Knowledge Micro-Strip */}
+                  <div className="zk-strip" data-testid="zk-strip">
+                    <div className="zk-nodes">
+                      <div className="zk-node">
+                        <span aria-hidden="true">○</span>
+                        <span>{t.zkNodeYou}</span>
+                      </div>
+                      <div className="zk-line" aria-hidden="true">
+                        <span className="zk-packet" />
+                      </div>
+                      <div className="zk-node">
+                        <span style={{ color: 'var(--ttl-emerald-dot)' }} aria-hidden="true">
+                          ●
+                        </span>
+                        <span>{t.zkNodeRelay}</span>
+                      </div>
+                      <div className="zk-line delayed" aria-hidden="true">
+                        <span className="zk-packet" />
+                      </div>
+                      <div className="zk-node">
+                        <span>{t.zkNodeThem}</span>
+                        <span aria-hidden="true">○</span>
+                      </div>
+                    </div>
 
-                <div
-                  className="key-pill-wrap"
-                  onMouseEnter={handleKeyChipEnter}
-                  onMouseLeave={handleKeyChipLeave}
-                  data-testid="zk-key-chip"
-                >
-                  <span className="key-text">{keyChipDisplay ?? t.zkKeyPill}</span>
-                </div>
-              </div>
+                    <div
+                      className="key-pill-wrap"
+                      onMouseEnter={handleKeyChipEnter}
+                      onMouseLeave={handleKeyChipLeave}
+                      data-testid="zk-key-chip"
+                    >
+                      <span className="key-text">{keyChipDisplay ?? t.zkKeyPill}</span>
+                    </div>
+                  </div>
 
-              <a
-                href="/mcp"
-                className="landing-mcp-link"
-                onClick={handleMcpLink}
-                data-testid="landing-mcp-link"
-              >
-                <span>{t.landingMcpPrefix}</span>{' '}
-                <code className="landing-mcp-code">{t.landingMcpCommand}</code>{' '}
-                <span aria-hidden="true">→</span>
-              </a>
+                  <a
+                    href="/mcp"
+                    className="landing-mcp-link"
+                    onClick={handleMcpLink}
+                    data-testid="landing-mcp-link"
+                  >
+                    <span>{t.landingMcpPrefix}</span>{' '}
+                    <code className="landing-mcp-code">{t.landingMcpCommand}</code>{' '}
+                    <span aria-hidden="true">→</span>
+                  </a>
+                </>
+              )}
             </section>
           )}
         </main>
@@ -7452,6 +7550,7 @@ export function App() {
           >
             <FeedbackCard
               locale={locale}
+              surface={feedbackSurface}
               mode="modal"
               contextKey="modal"
               headingRef={feedbackModalHeadingRef}

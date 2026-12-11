@@ -230,8 +230,19 @@ export type FeedbackTag = (typeof FEEDBACK_TAGS)[number];
 
 export type FeedbackViewport = 'mobile' | 'desktop';
 
+export type FeedbackSurface =
+  | 'landing'
+  | 'mcp'
+  | 'host_room'
+  | 'guest_room'
+  | 'owner_status'
+  | 'room'
+  | 'post_room'
+  | 'post_wipe';
+
 export interface FeedbackSubmission {
   rating: FeedbackRating;
+  surface: FeedbackSurface;
   tag?: FeedbackTag;
   note?: string;
   viewport: FeedbackViewport;

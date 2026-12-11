@@ -947,6 +947,90 @@ pre:focus-visible,
   transform: scale(1.25);
 }
 
+.pq-host-setup {
+  width: 100%;
+  max-width: 780px;
+  min-width: 0;
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--ttl-hairline);
+  border-radius: 22px;
+  background: var(--ttl-glass-card);
+  box-shadow: var(--ttl-shadow-card);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.pq-setup-why,
+.pq-setup-steps p,
+.pq-setup-copy-status {
+  color: var(--ttl-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+.pq-setup-steps {
+  margin: 16px 0 0;
+  padding-inline-start: 22px;
+}
+
+.pq-setup-steps li::marker {
+  color: var(--ttl-violet);
+  font-weight: 700;
+}
+
+.pq-setup-steps li + li {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ttl-hairline);
+}
+
+.pq-setup-steps h2 {
+  margin: 0 0 4px;
+  color: var(--ttl-ink);
+  font-size: 16px;
+}
+
+.pq-setup-steps pre {
+  margin: 8px 0 12px;
+  padding: 12px;
+  border: 1px solid var(--ttl-hairline);
+  border-radius: 12px;
+  background: var(--ttl-paper);
+  color: var(--ttl-ink);
+  font: 12.5px/1.55 var(--ttl-font-mono);
+  white-space: pre-wrap;
+  max-height: 15rem;
+  overflow: auto;
+}
+
+.pq-setup-steps .btn-copy {
+  min-height: 40px;
+  height: auto;
+  max-width: 100%;
+  padding-block: 8px;
+  white-space: normal;
+}
+
+.pq-setup-copy-status:not(:empty) {
+  display: block;
+  margin-top: 6px;
+}
+
+.pq-setup-steps textarea {
+  margin-top: 8px;
+}
+
+.pq-setup-steps a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--ttl-violet);
+  font-size: 13px;
+  font-weight: 600;
+}
+
 /* Secondary Action Row (Entrypoint 2 Join + Quiet Options Disclosure) */
 .dock-secondary-wrap {
   width: 100%;
