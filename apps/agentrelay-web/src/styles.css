@@ -688,13 +688,9 @@ pre:focus-visible,
   }
 
   .top-capsule.on-landing {
-    position: relative;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "identity utilities" "nav nav";
     grid-template-rows: 52px 44px;
-    background: transparent;
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
   }
 
   .on-landing .capsule-nav {

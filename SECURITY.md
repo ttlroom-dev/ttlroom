@@ -64,7 +64,7 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
    signature_dir="$(mktemp -d)"
    cd "$signature_dir"
    npm init -y
-   npm install --ignore-scripts --save-exact ttlroom-mcp@0.2.2 --registry=https://registry.npmjs.org
+   npm install --ignore-scripts --save-exact ttlroom-mcp@0.2.3 --registry=https://registry.npmjs.org
    npm audit signatures --registry=https://registry.npmjs.org
    ```
 

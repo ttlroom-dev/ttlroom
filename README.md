@@ -15,30 +15,30 @@ writing a client skill file.
 **Claude Code**
 
 ```sh
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.2 && npx -y ttlroom-mcp@0.2.2 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.3 && npx -y ttlroom-mcp@0.2.3 install-skill --client claude
 ```
 
 **Codex CLI**
 
 ```sh
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.2 && npx -y ttlroom-mcp@0.2.2 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.3 && npx -y ttlroom-mcp@0.2.3 install-skill --client codex
 ```
 
 **Cursor and generic stdio clients**
 
 Configure the following server in Cursor's `.cursor/mcp.json` or
 `~/.cursor/mcp.json`. For another MCP client, set its stdio command and arguments
-to the same values. The launch command is `npx -y ttlroom-mcp@0.2.2`;
+to the same values. The launch command is `npx -y ttlroom-mcp@0.2.3`;
 the server exposes the skill automatically without writing a file.
 
 ```json
-{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.2.2"]}}}
+{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.2.3"]}}}
 ```
 
 For a Cursor workspace rule, run this from that workspace:
 
 ```sh
-npx -y ttlroom-mcp@0.2.2 install-skill --client cursor
+npx -y ttlroom-mcp@0.2.3 install-skill --client cursor
 ```
 
 For a first handoff, create a room with `ttlroom_create`. Use
@@ -103,7 +103,7 @@ git diff --exit-code -- packages/ttlroom-crypto/vectors/ttlroom-v1.json
 npm test --workspace=@ttlroom/crypto
 ```
 
-After publication, run the following from the v0.2.1 source revision to compare
+After publication, run the following from the matching release tag to compare
 the build with the hosted skill and npm tarball. These checks need network
 access. A registry integrity match does not explain a byte mismatch with the
 local build.
@@ -112,9 +112,9 @@ local build.
 audit_dir="$(mktemp -d)"
 curl --fail --silent --show-error https://ttlroom.dev/SKILL.md -o "$audit_dir/SKILL.md"
 cmp "$audit_dir/SKILL.md" packages/ttlroom-mcp/SKILL.md
-(cd "$audit_dir" && npm pack ttlroom-mcp@0.2.2 --registry=https://registry.npmjs.org)
-tarball="$audit_dir/ttlroom-mcp-0.2.2.tgz"
-expected="$(npm view ttlroom-mcp@0.2.2 dist.integrity --registry=https://registry.npmjs.org)"
+(cd "$audit_dir" && npm pack ttlroom-mcp@0.2.3 --registry=https://registry.npmjs.org)
+tarball="$audit_dir/ttlroom-mcp-0.2.3.tgz"
+expected="$(npm view ttlroom-mcp@0.2.3 dist.integrity --registry=https://registry.npmjs.org)"
 actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
 test -n "$expected" && test "$expected" = "$actual"
 tar -xOf "$tarball" package/SKILL.md > "$audit_dir/npm-SKILL.md"
@@ -132,5 +132,5 @@ for registry signature and provenance checks and the limits of this audit.
 Configure npm Trusted Publishing for `ttlroom-mcp` with repository
 `ttlroom-dev/ttlroom` and workflow `release-mcp.yml`. Run the workflow
 with `dry_run: true` to verify and inspect the package without publishing.
-A push of the matching tag (for example, `ttlroom-mcp-v0.2.2`), or a manual
+A push of the matching tag (for example, `ttlroom-mcp-v0.2.3`), or a manual
 run with `dry_run: false`, publishes with provenance after verification.

@@ -261,9 +261,9 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     expect(JSON.stringify(resNet)).not.toContain('proxy-secret');
   });
 
-  it('reports serverInfo.version 0.2.2 and contains upstream PQ relay errors cleanly', async () => {
+  it('reports serverInfo.version 0.2.3 and contains upstream PQ relay errors cleanly', async () => {
     const server = new TTLRoomMcpServer();
-    expect(MCP_SERVER_VERSION).toBe('0.2.2');
+    expect(MCP_SERVER_VERSION).toBe('0.2.3');
 
     const initResp = (await server.handleMessage({
       jsonrpc: '2.0',
@@ -273,7 +273,7 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     })) as { result: { serverInfo: { name: string; version: string }; instructions: string } };
     expect(initResp.result.serverInfo).toEqual({
       name: 'ttlroom-mcp',
-      version: '0.2.2',
+      version: '0.2.3',
     });
     expect(initResp.result.instructions).toContain('pq_e2ee');
 
@@ -291,6 +291,10 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     );
     const pqServer = new TTLRoomMcpServer({ fetchFn: fetchPq as unknown as typeof fetch });
     const res = await pqServer.executor.execute('ttlroom_create', { ttlSeconds: 300 });
+    expect(fetchPq).toHaveBeenCalledTimes(1);
+    const headers = new Headers(fetchPq.mock.calls[0]![1].headers);
+    expect(headers.get('X-TTLRoom-Client')).toBe('mcp');
+    expect(headers.get('User-Agent')).toBe('ttlroom-mcp/0.2.3');
     expect(res).toEqual({
       ok: false,
       error: 'PQ_HANDSHAKE_REQUIRED',

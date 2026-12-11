@@ -1,3 +1,4 @@
+import { execFileSync, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,23 @@ const CANONICAL_SKILL_V3_SHA256 =
   'c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
+  it('defines a prepublishOnly release guard', () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
+    expect(scripts.prepublishOnly).toMatch(/\S/);
+  });
+
+  it('reports the release version from dist/cli.mjs', () => {
+    const cliPath = path.join(PKG_ROOT, 'dist/cli.mjs');
+    if (!fs.existsSync(cliPath)) {
+      execSync('npm run build', { cwd: PKG_ROOT, timeout: 10_000 });
+    }
+    const version = execFileSync(process.execPath, [cliPath, '--version'], {
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    expect(version).toBe('ttlroom-mcp 0.2.3\n');
+  });
+
   it('ships exact canonical SKILL.md v3 bytes and SHA-256 digest', () => {
     const skillPath = path.join(PKG_ROOT, 'SKILL.md');
     const raw = fs.readFileSync(skillPath);

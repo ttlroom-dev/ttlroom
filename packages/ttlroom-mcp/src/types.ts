@@ -1,7 +1,7 @@
 import { PQ_SUITE_ID, type PqCryptoErrorCode } from '@ttlroom/crypto';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.2.2';
+export const MCP_SERVER_VERSION = '0.2.3';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 

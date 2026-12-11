@@ -52,7 +52,7 @@ const replies = runNode([cli], requests.map(req => JSON.stringify(req) + '\n').j
   .trim().split('\n').map(line => JSON.parse(line));
 const manifest = JSON.parse(read('packages/ttlroom-mcp/package.json'));
 assert.deepEqual(manifest.dependencies, {}, 'MCP package must have zero runtime dependencies');
-assert.equal(manifest.version, '0.2.2');
+assert.equal(manifest.version, '0.2.3');
 assert.deepEqual(manifest.bin, { 'ttlroom-mcp': 'dist/cli.mjs' });
 assert.equal(manifest.repository.url, 'git+https://github.com/ttlroom-dev/ttlroom.git');
 const serverInfo = replies.find(reply => reply.id === 1)?.result?.serverInfo;
