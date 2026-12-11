@@ -102,6 +102,7 @@ const IMPORTED_ROOM_HISTORY_STATE = { importedRoom: true };
 const PQ_GUEST_HISTORY_STATE = { ...IMPORTED_ROOM_HISTORY_STATE, pqGuest: true };
 const BURN_CONFIRM_GUARD_MS = 250;
 const GUEST_STATUS_POLL_MS = 10_000;
+const ROOM_STATUS_POLL_MS = 1_000;
 const SEAL_UNLOCK_ANIMATION_MS = 450;
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
@@ -111,6 +112,70 @@ function isTimestampExpired(expiresAt: string | null | undefined, nowMs = Date.n
   }
   const expMs = Date.parse(expiresAt);
   return !Number.isNaN(expMs) && expMs <= nowMs;
+}
+
+function useRoomStatusPoll({
+  roomId,
+  token,
+  expiresAt,
+  authHeaderMode,
+  onStatus,
+  onAccessError,
+}: {
+  roomId: string | undefined;
+  token: string | undefined;
+  expiresAt: string | undefined;
+  authHeaderMode?: AuthHeaderMode;
+  onStatus: (status: Partial<RoomStatusResponse>) => boolean | void;
+  onAccessError?: (error: AgentRelayApiError) => void;
+}) {
+  useEffect(() => {
+    if (!roomId || !token || !expiresAt) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    const poll = async () => {
+      if (signal.aborted || isTimestampExpired(expiresAt)) return;
+      try {
+        const status = await getRoomStatus(roomId, token, signal, authHeaderMode);
+        if (signal.aborted) return;
+        if (onStatus(status) === false || status.wiped || status.status === 'expired' ||
+            isTimestampExpired(status.expiresAt)) return;
+      } catch (err) {
+        if (signal.aborted) return;
+        if (err instanceof AgentRelayApiError) {
+          if (err.code === 'ROOM_WIPED' || err.code === 'ROOM_BURNED') {
+            onStatus({ status: 'closed', wiped: true });
+            return;
+          }
+          if (err.code === 'ROOM_EXPIRED' || err.status === 404 || err.status === 410) {
+            onStatus({ status: 'expired', closeReason: 'expired' });
+            return;
+          }
+          if (err.status === 401 || err.status === 403) {
+            onAccessError?.(err);
+            return;
+          }
+        }
+      }
+      timer = window.setTimeout(poll, ROOM_STATUS_POLL_MS);
+    };
+    timer = window.setTimeout(poll, ROOM_STATUS_POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [roomId, token, expiresAt, authHeaderMode, onStatus, onAccessError]);
+}
+
+function useCountdownClock(active: boolean, setNowMs: (nowMs: number) => void, intervalMs = 1000) {
+  useEffect(() => {
+    if (!active) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs);
+    return () => window.clearInterval(timer);
+  }, [active, setNowMs, intervalMs]);
 }
 
 function prefersReducedMotion(): boolean {
@@ -2072,11 +2137,6 @@ function GuestInviteView({
   }, [showSpectator, invite.encryptionMode, guestPqSession]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     if (!copiedRecently) return;
     const timer = window.setTimeout(() => setCopiedRecently(false), 2000);
     return () => window.clearTimeout(timer);
@@ -2233,6 +2293,7 @@ function GuestInviteView({
   const isWiped = Boolean(roomStatus?.wiped);
   const isExpired = !isWiped && effectiveStatus === 'expired';
   const isPurged = isWiped || isExpired;
+  useCountdownClock(Boolean(roomStatus) && !isPurged, setNowMs);
   if (isExpired) {
     expiredForGenRef.current = inviteGeneration;
   }
@@ -2551,6 +2612,13 @@ function GuestInviteView({
       };
     });
   }, []);
+
+  useRoomStatusPoll({
+    roomId: isVerifiedGuest && effectiveStatus === 'closed' && !isPurged ? invite.roomId : undefined,
+    token: invite.guestToken,
+    expiresAt: roomStatus?.expiresAt,
+    onStatus: handleStatusUpdate,
+  });
 
   // Fable P2-4: Refresh guest status on tab visibility/focus and lightweight poll while active & spectator is closed.
   useEffect(() => {
@@ -3048,11 +3116,6 @@ function HostWatchView({
     };
   }, []);
 
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), isPqOwner ? 100 : 1000);
-    return () => window.clearInterval(timer);
-  }, [isPqOwner]);
-
   // Validate against live room status using X-Relay-Token BEFORE granting Watch+Burn access.
   useEffect(() => {
     if (settledTerminalGenRef.current === watchGeneration) {
@@ -3175,6 +3238,7 @@ function HostWatchView({
       : effectiveRoomStatus.status
     : 'open';
   const isExpired = !isWiped && effectiveStatus === 'expired';
+  useCountdownClock(Boolean(effectiveRoomStatus) && !isWiped && !isExpired, setNowMs, isPqOwner ? 100 : 1000);
   if (isExpired) {
     expiredForGenRef.current = watchGeneration;
   }
@@ -3268,48 +3332,39 @@ function HostWatchView({
     });
   }, []);
 
-  useEffect(() => {
-    if (!isPqOwner || !canWatch) return;
+  const rejectPolledStatus = useCallback(() => {
+    settledTerminalGenRef.current = watchGeneration;
+    setVerifiedForGen(false);
+    onStatusSyncRef.current(watchGeneration, watch.roomId, null, false);
+    onRejectRef.current(watchGeneration, watch.roomId);
+  }, [watchGeneration, watch.roomId]);
 
-    const controller = new AbortController();
-    let timer: number;
-    const poll = async () => {
-      if (controller.signal.aborted || settledTerminalGenRef.current === watchGeneration) return;
-      try {
-        const status = await getRoomStatus(watch.roomId, watch.hostToken, controller.signal, 'x-relay-token');
-        if (controller.signal.aborted || settledTerminalGenRef.current === watchGeneration) return;
-        if (status.role !== 'host' || status.encryptionMode !== 'pq_e2ee') {
-          settledTerminalGenRef.current = watchGeneration;
-          setWrongRole(status.role !== 'host');
-          setModeMismatch(status.encryptionMode !== 'pq_e2ee');
-          setVerifiedForGen(false);
-          onStatusSyncRef.current(watchGeneration, watch.roomId, null, false);
-          onRejectRef.current(watchGeneration, watch.roomId);
-          return;
-        }
-        handleStatusUpdate(status);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        if (err instanceof AgentRelayApiError && [401, 403, 404, 410].includes(err.status)) {
-          settledTerminalGenRef.current = watchGeneration;
-          setLoadErrorState({ code: err.code });
-          setVerifiedForGen(false);
-          onStatusSyncRef.current(watchGeneration, watch.roomId, null, false);
-          onRejectRef.current(watchGeneration, watch.roomId);
-          return;
-        }
-        // A transient transport failure does not invalidate a verified owner capability.
-      }
-      if (!controller.signal.aborted && settledTerminalGenRef.current !== watchGeneration) {
-        timer = window.setTimeout(poll, 1000);
-      }
-    };
-    timer = window.setTimeout(poll, 1000);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [canWatch, isPqOwner, watchGeneration, watch.roomId, watch.hostToken, handleStatusUpdate]);
+  const handlePolledStatus = useCallback((status: Partial<RoomStatusResponse>) => {
+    if (settledTerminalGenRef.current === watchGeneration) return false;
+    const wrongRole = status.roomId !== undefined && status.role !== 'host';
+    const modeMismatch = status.encryptionMode !== undefined && status.encryptionMode !== watch.encryptionMode;
+    if (wrongRole || modeMismatch) {
+      setWrongRole(wrongRole);
+      setModeMismatch(modeMismatch);
+      rejectPolledStatus();
+      return false;
+    }
+    handleStatusUpdate(status);
+  }, [watchGeneration, watch.encryptionMode, handleStatusUpdate, rejectPolledStatus]);
+
+  const handlePollAccessError = useCallback((err: AgentRelayApiError) => {
+    setLoadErrorState({ code: err.code });
+    rejectPolledStatus();
+  }, [rejectPolledStatus]);
+
+  useRoomStatusPoll({
+    roomId: canWatch && (isPqOwner || effectiveStatus === 'closed') ? watch.roomId : undefined,
+    token: watch.hostToken,
+    expiresAt: effectiveRoomStatus?.expiresAt,
+    authHeaderMode: 'x-relay-token',
+    onStatus: handlePolledStatus,
+    onAccessError: handlePollAccessError,
+  });
 
   useEffect(() => {
     if (!roomStatus || externalStatus?.wiped) {
@@ -4738,14 +4793,6 @@ export function App() {
     };
   }, [killArmed]);
 
-  useEffect(() => {
-    if (!hostSession && !activeGuestInvite && !activeHostWatch) {
-      return;
-    }
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [hostSession, activeGuestInvite, activeHostWatch]);
-
   const routeRoomId = useMemo(() => extractRoomIdFromPath(routePathname), [routePathname]);
 
   // Strictly bind guest status & messages to active invite identity (roomId + generation).
@@ -4774,7 +4821,9 @@ export function App() {
       hostWatchStatusRecord.verified,
   );
 
-  const hostCountdown = hostSession ? formatCountdown(hostSession.expiresAt, nowMs) : null;
+  const hostCountdown = hostSession && !hostSession.wiped
+    ? formatCountdown(hostSession.expiresAt, nowMs)
+    : null;
   const hostDeadlineExpired = Boolean(
     hostSession && !hostSession.wiped && isTimestampExpired(hostSession.expiresAt, nowMs),
   );
@@ -4782,7 +4831,7 @@ export function App() {
     ? 'expired'
     : hostSession?.status ?? 'open';
 
-  const guestCountdown = guestStatusSnapshot
+  const guestCountdown = guestStatusSnapshot && !guestStatusSnapshot.wiped
     ? formatCountdown(guestStatusSnapshot.expiresAt, nowMs)
     : null;
   const guestDeadlineExpired = Boolean(
@@ -4797,7 +4846,7 @@ export function App() {
     : 'open';
 
   const hostWatchCountdown =
-    isHostWatchVerified && hostWatchStatusSnapshot
+    isHostWatchVerified && hostWatchStatusSnapshot && !hostWatchStatusSnapshot.wiped
       ? formatCountdown(hostWatchStatusSnapshot.expiresAt, nowMs)
       : null;
   const hostWatchDeadlineExpired = Boolean(
@@ -4846,6 +4895,7 @@ export function App() {
           hostWatchEffectiveStatus !== 'expired'
         ? hostWatchStatusSnapshot.expiresAt
         : null;
+  useCountdownClock(Boolean(activeExpiryIso), setNowMs);
   useEffect(() => {
     if (!activeExpiryIso) {
       return;
@@ -6002,6 +6052,14 @@ export function App() {
   );
   const inHostRoom = Boolean(!inMcpPage && !routeRoomId && hostSession);
   const inAnyRoom = inHostRoom || inGuestRoom || inHostWatchRoom;
+  useRoomStatusPoll({
+    roomId: inHostRoom && hostEffectiveStatus === 'closed' && !hostSession?.wiped
+      ? hostSession?.roomId
+      : undefined,
+    token: hostSession?.spectatorToken,
+    expiresAt: hostSession?.expiresAt,
+    onStatus: handleCurrentHostStatusUpdate,
+  });
   let feedbackSurface: FeedbackSurface = 'landing';
   if (inMcpPage) {
     feedbackSurface = 'mcp';
@@ -6164,10 +6222,6 @@ export function App() {
       : inGuestRoom
         ? guestCountdown
         : null;
-  const countdownRatio = activeCountdown
-    ? Math.max(0, Math.min(1, activeCountdown.remainingSeconds / activeTotalSeconds))
-    : 0;
-
   const hostStatusBadgeLabel = hostSession?.wiped
     ? t.statusWiped
     : t.statusLabels[hostEffectiveStatus];
@@ -6224,6 +6278,12 @@ export function App() {
           guestExpiredGenRef.current === guestInviteGen ||
           isTimestampExpired(guestStatusSnapshot?.expiresAt))),
   );
+  const countdownRatio = activeCountdown && !isActiveRoomExpired
+    ? Math.max(0, Math.min(1, activeCountdown.remainingSeconds / activeTotalSeconds))
+    : 0;
+  const countdownLabel = activeCountdown && (isActiveRoomExpired || activeCountdown.expired
+    ? t.expiredLabel
+    : activeCountdown.formatted);
 
   const canShowExport = Boolean(
     !isActiveRoomWiped &&
@@ -6441,14 +6501,14 @@ export function App() {
             )}
           </div>
 
-          {inAnyRoom && activeCountdown && (
+          {inAnyRoom && countdownLabel && (
             <div
               className="countdown-pill"
               role="timer"
-              aria-label={`${t.expiresIn}: ${activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}`}
+              aria-label={`${t.expiresIn}: ${countdownLabel}`}
               data-testid={inHostRoom || inHostWatchRoom ? 'host-countdown' : 'guest-countdown'}
             >
-              <span>{activeCountdown.expired ? t.expiredLabel : activeCountdown.formatted}</span>
+              <span>{countdownLabel}</span>
               <span
                 className="countdown-progress"
                 style={{ transform: `scaleX(${countdownRatio})` }}
