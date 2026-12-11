@@ -1,0 +1,30 @@
+{
+  "name": "ttlroom-mcp",
+  "version": "0.2.0",
+  "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "ttlroom-mcp": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node24 --external:node:* --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
+    "test": "vitest run test/"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@ttlroom/crypto": "0.1.0",
+    "esbuild": "^0.28.2"
+  }
+}

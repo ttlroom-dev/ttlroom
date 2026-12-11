@@ -1,0 +1,25 @@
+{
+  "name": "ttlroom-public",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "pretypecheck": "npm run build --workspace=@ttlroom/crypto",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "pretest": "npm run build --workspace=@ttlroom/crypto",
+    "test": "npm test --workspaces --if-present",
+    "check:release": "node scripts/check-release.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
