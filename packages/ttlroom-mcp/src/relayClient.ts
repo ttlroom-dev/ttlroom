@@ -9,6 +9,7 @@ import type {
   PqGuestBundle,
   PqHostBundle,
   PqOutboundEnvelope,
+  RoomDirection,
   RoomStatusApiResponse,
   TtlPresetSeconds,
 } from './types.js';
@@ -265,13 +266,13 @@ export class TTLRoomRelayClient {
   async createRoom(
     origin: string,
     ttlSeconds: TtlPresetSeconds,
-    options?: { encryptionMode?: CreateRoomMode; pqHostBundle?: PqHostBundle },
+    options?: { encryptionMode?: CreateRoomMode; pqHostBundle?: PqHostBundle; direction?: RoomDirection },
   ): Promise<CreateRoomApiResponse> {
     const encryptionMode: CreateRoomMode = options?.encryptionMode ?? 'e2ee';
     const body: Record<string, unknown> = {
       ttlSeconds,
       encryptionMode,
-      direction: 'discuss',
+      direction: options?.direction ?? 'discuss',
     };
     if (encryptionMode === 'pq_e2ee' && options?.pqHostBundle) {
       body.pqHostBundle = options.pqHostBundle;
@@ -411,6 +412,9 @@ export class TTLRoomRelayClient {
       },
       body: JSON.stringify({ wipe }),
     });
+    if (res.ok && res.status !== 200) {
+      throw new RelayHttpError(res.status, 'INVALID_API_RESPONSE', 'TTLRoom relay returned an invalid close response.');
+    }
     return parseJsonOrThrow<CloseRoomApiResponse>(res);
   }
 }

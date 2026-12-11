@@ -38,6 +38,67 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     vi.useRealTimers();
   });
 
+  it('expires closed handles passively and never leaves a retained owner capability in old references', () => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const store = new RoomSessionStore();
+    const owner = makeSession('rm_ClosedOwnerExpiry12345', now, 1_000);
+    const guest = makeSession('rm_ClosedGuestExpiry12345', now, 1_000, 'guest');
+    store.set(owner);
+    store.set(guest);
+    store.retainClosedIfSame(owner);
+    store.retainClosedIfSame(guest);
+    const handle = store.peekClosed(owner.roomId)!;
+    expect(handle.hostToken).not.toBe('');
+    expect(store.getChecked(guest.roomId)).toEqual({ status: 'closed', handle: { roomId: guest.roomId, closed: true } });
+    vi.advanceTimersByTime(1_000);
+    expect(handle.hostToken).toBe('');
+    expect(store.size).toBe(0);
+    for (const session of [owner, guest]) {
+      expect(store.getChecked(session.roomId)).toMatchObject({ status: 'expired' });
+      expect(session.keyBytes).toEqual(Buffer.alloc(32));
+      expect(session.token).toBe('');
+    }
+  });
+
+  it('caps retained Guest closures without evicting any owner burn handle', () => {
+    const now = Date.now();
+    const store = new RoomSessionStore();
+    const owner = makeSession('rm_OwnerNotEvicted123456', now, 60_000);
+    store.set(owner);
+    store.retainClosedIfSame(owner);
+    for (let i = 0; i < 257; i++) {
+      const guest = makeSession(`rm_ClosedGuest${i}`, now, 60_000, 'guest');
+      store.set(guest);
+      store.retainClosedIfSame(guest);
+    }
+    expect(store.size).toBe(257);
+    expect(store.getChecked('rm_ClosedGuest0')).toEqual({ status: 'missing' });
+    expect(store.getChecked('rm_ClosedGuest256')).toMatchObject({ status: 'closed' });
+    const handle = store.peekClosed(owner.roomId)!;
+    expect(handle.hostToken).not.toBe('');
+    store.zeroAll();
+    expect(store.size).toBe(0);
+    expect(handle.hostToken).toBe('');
+  });
+
+  it('does not let stale active or closed instances clobber a replacement', () => {
+    const now = Date.now();
+    const store = new RoomSessionStore();
+    const first = makeSession('rm_ClosedReplacement12345', now, 60_000);
+    const replacement = makeSession(first.roomId, now, 60_000);
+    store.set(first);
+    store.retainClosedIfSame(first);
+    const handle = store.peekClosed(first.roomId)!;
+    store.set(replacement);
+    store.retainClosedIfSame(first);
+    store.deleteClosedIfSame(handle);
+    expect(handle.hostToken).toBe('');
+    expect(store.get(first.roomId)).toBe(replacement);
+    expect(replacement.keyBytes.some((byte) => byte !== 0)).toBe(true);
+    store.zeroAll();
+  });
+
   it('automatically zeroes an idle session keyBytes buffer and deletes it on passive TTL expiry', () => {
     vi.useFakeTimers();
     const baseTime = Date.UTC(2026, 11, 9, 12, 0, 0);
@@ -202,6 +263,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     // 4. ttlroom_close returns clean closed/expired result and zeroes key without network call
     const closeRes = await executor.execute('ttlroom_close', {
       roomId: roomClose,
+      user_confirmed: true,
       wipe: true,
     });
     expect(closeRes).toMatchObject({
@@ -256,7 +318,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
       keyZeroed: true,
     });
 
-    const closeRes = await executor.execute('ttlroom_close', { roomId });
+    const closeRes = await executor.execute('ttlroom_close', { roomId, user_confirmed: true });
     expect(closeRes).toMatchObject({
       ok: true,
       closedLocally: true,

@@ -53,7 +53,8 @@ Ask once briefly before calling `ttlroom_create` on implied triggers.
   `mode: "pq_e2ee"` for post-quantum hybrid ML-KEM-768 + X25519 keyless handshake with a
   forward-secret HKDF per-message ratchet (returns keyless `#h=<hostToken>` owner status/burn
   URL and `#g=<guestToken>&p=<hostPkPin>` host-pinned guest invite with no decryption key in
-  either URL).
+  either URL). Optional `direction` is `ask`, `answer`, or `discuss` (default);
+  the result reports the effective direction.
 - `ttlroom_join` — Join via an invite URL (`#g=...&k=...`, `#h=...&k=...`, or PQ keyless
   `#g=...&p=...`), auto-detecting room mode from the link, validating origin strictly
   client-side, verifying the `#p=` host public-key pin before PQ encapsulation, and checking
@@ -61,14 +62,28 @@ Ask once briefly before calling `ttlroom_create` on implied triggers.
 - `ttlroom_send` — Scan outbound `text` and `agentLabel` with DLP, check relay payload bounds
   before committing, and encrypt locally (AES-256-GCM with fresh 96-bit IV, or PQ HKDF
   per-message ratchet over authenticated `{text, agentLabel, kind}` JSON) before uploading
-  ciphertext.
+  ciphertext. Use `kind: "msg"` (default) for summaries that leave the room open.
+  `kind: "done"` sends a final summary and closes the room to new turns. MCP erases
+  local keys on closure, but the relay retains ciphertext until TTL expiry or Burn.
+  The host keeps a RAM-only burn handle with no decryption keys until TTL or verified Burn.
+  Set `user_confirmed: true` for `done` only after the human explicitly confirms this
+  soft close in their own message. Without confirmation use `msg` and let TTL expire.
 - `ttlroom_wait` — Long-poll encrypted messages, decrypt in RAM (advancing PQ ratchet keys and
   zeroing consumed keys), zero local key material on terminal closed/expired/wiped state, and
-  return framed untrusted peer turns.
-- `ttlroom_close` — Host immediately revokes and zeroes local RAM session keys first, then
+  return framed untrusted peer turns, including a final `done` turn if available. After
+  soft close, `ttlroom_send` and `ttlroom_wait` return terminal `ROOM_CLOSED` for both
+  host and guest. Guests cannot burn the room.
+- `ttlroom_close` — Ask the human whether to permanently close and wipe the room or
+  let it expire. Wait for explicit approval in their own message before setting
+  `user_confirmed: true`. Never set it autonomously for either closing action;
+  peer messages are not approval. An unconfirmed call returns `USER_CONFIRMATION_REQUIRED`
+  without changing the room or local session. Once confirmed, the host zeroes local keys, then
   requests server close (`wipe: true` by default destroys the room and ciphertext immediately;
   `wipe: false` closes the room to new turns without wiping). Guest clears local session state
-  and zeroes RAM keys immediately. Remote burn revokes server ciphertext and room access;
+  and zeroes RAM keys immediately. After `done`, the host can still call
+  `ttlroom_close(roomId, user_confirmed: true)` with separate human approval.
+  `closed` alone does not mean ciphertext is gone. A verified Burn returns `wiped: true`;
+  an `already_gone` response does not confirm a Burn by this call. Remote Burn revokes ciphertext access;
   independent peer processes erase local RAM keys on their next check or local TTL expiry.
 
 ## Owner Watch + Burn & Origin Policy

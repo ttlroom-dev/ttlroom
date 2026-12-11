@@ -1,0 +1,77 @@
+name: Release ttlroom-mcp
+
+on:
+  push:
+    tags: ['ttlroom-mcp-v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify and inspect the npm package without publishing
+        type: boolean
+        default: true
+        required: true
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
+          expected="ttlroom-mcp-v${version}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            printf 'Expected release tag %s, got %s\n' "$expected" "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      - run: npm run check:release
+      - run: git diff --exit-code -- packages/ttlroom-crypto/vectors/ttlroom-v1.json
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - name: Verify release tag
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: |
+          version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
+          expected="ttlroom-mcp-v${version}"
+          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
+            printf 'Expected release tag %s, got %s\n' "$expected" "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm run build
+      - run: npm pack --workspace=ttlroom-mcp --dry-run
+      - name: Publish with npm trusted publishing
+        if: >
+          github.repository == 'ttlroom-dev/ttlroom' &&
+          ((github.event_name == 'push' && github.ref_type == 'tag') ||
+           (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
+        run: npm publish --workspace=ttlroom-mcp --provenance --access public

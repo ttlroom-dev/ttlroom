@@ -15,30 +15,30 @@ writing a client skill file.
 **Claude Code**
 
 ```sh
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.0 && npx -y ttlroom-mcp@0.2.0 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.1 && npx -y ttlroom-mcp@0.2.1 install-skill --client claude
 ```
 
 **Codex CLI**
 
 ```sh
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.0 && npx -y ttlroom-mcp@0.2.0 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.1 && npx -y ttlroom-mcp@0.2.1 install-skill --client codex
 ```
 
 **Cursor and generic stdio clients**
 
 Configure the following server in Cursor's `.cursor/mcp.json` or
 `~/.cursor/mcp.json`. For another MCP client, set its stdio command and arguments
-to the same values. The launch command is `npx -y ttlroom-mcp@0.2.0`;
+to the same values. The launch command is `npx -y ttlroom-mcp@0.2.1`;
 the server exposes the skill automatically without writing a file.
 
 ```json
-{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.2.0"]}}}
+{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.2.1"]}}}
 ```
 
 For a Cursor workspace rule, run this from that workspace:
 
 ```sh
-npx -y ttlroom-mcp@0.2.0 install-skill --client cursor
+npx -y ttlroom-mcp@0.2.1 install-skill --client cursor
 ```
 
 For a first handoff, create a room with `ttlroom_create`. Use
@@ -93,9 +93,9 @@ npm run check:release
 ```
 
 The last command regenerates and checks the pinned known-answer test (KAT)
-vectors, extracts the skill over MCP stdio, checks both skill copies and the
-web build, and checks the CLI bundle's module imports. To run only the vector
-and cross-runtime tests:
+vectors, compares the skill across the source, web build, and MCP stdio, and
+checks the package version and CLI bundle imports. To run only the vector and
+cross-runtime tests:
 
 ```sh
 node packages/ttlroom-crypto/vectors/generate.mjs
@@ -103,22 +103,18 @@ git diff --exit-code -- packages/ttlroom-crypto/vectors/ttlroom-v1.json
 npm test --workspace=@ttlroom/crypto
 ```
 
-To compare the build with the hosted skill and the **published** v0.2.0
-tarball, run the following from this checkout. These checks need network
-access. Use the source revision for the release you are comparing; a byte
-mismatch is not explained by an integrity match.
-
-The published v0.2.0 tarball predates this packaging kit. Its skill matches
-the pinned skill, but its CLI bundle is not byte-identical to a build from
-this checkout.
+After publication, run the following from the v0.2.1 source revision to compare
+the build with the hosted skill and npm tarball. These checks need network
+access. A registry integrity match does not explain a byte mismatch with the
+local build.
 
 ```sh
 audit_dir="$(mktemp -d)"
 curl --fail --silent --show-error https://ttlroom.dev/SKILL.md -o "$audit_dir/SKILL.md"
 cmp "$audit_dir/SKILL.md" packages/ttlroom-mcp/SKILL.md
-(cd "$audit_dir" && npm pack ttlroom-mcp@0.2.0 --registry=https://registry.npmjs.org)
-tarball="$audit_dir/ttlroom-mcp-0.2.0.tgz"
-expected="$(npm view ttlroom-mcp@0.2.0 dist.integrity --registry=https://registry.npmjs.org)"
+(cd "$audit_dir" && npm pack ttlroom-mcp@0.2.1 --registry=https://registry.npmjs.org)
+tarball="$audit_dir/ttlroom-mcp-0.2.1.tgz"
+expected="$(npm view ttlroom-mcp@0.2.1 dist.integrity --registry=https://registry.npmjs.org)"
 actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
 test -n "$expected" && test "$expected" = "$actual"
 tar -xOf "$tarball" package/SKILL.md > "$audit_dir/npm-SKILL.md"
@@ -130,3 +126,11 @@ cmp packages/ttlroom-mcp/dist/cli.mjs "$audit_dir/npm-cli.mjs"
 A byte match proves parity for these artifacts, not the provenance of the
 hosted script or its behavior on every request. See [Security](SECURITY.md)
 for registry signature and provenance checks and the limits of this audit.
+
+## Publish a release (maintainers)
+
+Configure npm Trusted Publishing for `ttlroom-mcp` with repository
+`ttlroom-dev/ttlroom` and workflow `release-mcp.yml`. Run the workflow
+with `dry_run: true` to verify and inspect the package without publishing.
+A push of the matching tag (for example, `ttlroom-mcp-v0.2.1`), or a manual
+run with `dry_run: false`, publishes with provenance after verification.

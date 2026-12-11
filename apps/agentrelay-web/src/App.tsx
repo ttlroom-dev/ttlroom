@@ -3676,7 +3676,7 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
       <article className="handoff-card mcp-card" data-testid="mcp-setup-card">
         <div className="card-top-row">
           <span className="step-badge">{t.mcpSetupBadge}</span>
-          <span className="fragment-chip">npx -y ttlroom-mcp</span>
+          <span className="fragment-chip">npx -y ttlroom-mcp@0.2.1</span>
         </div>
 
         <h2 className="card-title">{t.mcpSetupTitle}</h2>

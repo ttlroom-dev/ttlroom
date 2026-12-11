@@ -53,9 +53,9 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
 2. In Application → Storage, confirm the mode-specific behavior above. The
    browser also sends allowlisted event telemetry to `/api/telemetry`. A feedback
    note goes to `/api/feedback` only when submitted; do not put secrets there.
-3. Build and run `npm run check:release`. The canonical skill is 7,076 bytes;
+3. Build and run `npm run check:release`. The canonical skill is 8,466 bytes;
    its SHA-256 is
-   `2421ace0dcaa5c32ee5c2c404d06687964e91966b208ca74ca7c3cfb07790950`.
+   `24f08c4943e64197db5f09ae43a53b97ddfac799a35d542583d5ca0eb8292532`.
    Use the [release comparison commands](README.md#reproduce-the-client-and-check-the-release)
    to check the hosted copy and npm tarball. To check registry signatures and
    any available provenance attestations in a clean directory:
@@ -64,7 +64,7 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
    signature_dir="$(mktemp -d)"
    cd "$signature_dir"
    npm init -y
-   npm install --ignore-scripts --save-exact ttlroom-mcp@0.2.0 --registry=https://registry.npmjs.org
+   npm install --ignore-scripts --save-exact ttlroom-mcp@0.2.1 --registry=https://registry.npmjs.org
    npm audit signatures --registry=https://registry.npmjs.org
    ```
 

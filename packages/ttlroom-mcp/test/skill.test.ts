@@ -16,9 +16,9 @@ import {
   MCP_SKILL_RESOURCE_URI,
 } from '../src/skill';
 
-const CANONICAL_SKILL_BYTES = 7076;
+const CANONICAL_SKILL_BYTES = 8466;
 const CANONICAL_SKILL_SHA256 =
-  '2421ace0dcaa5c32ee5c2c404d06687964e91966b208ca74ca7c3cfb07790950';
+  '24f08c4943e64197db5f09ae43a53b97ddfac799a35d542583d5ca0eb8292532';
 
 const tempDirs: string[] = [];
 
@@ -93,6 +93,10 @@ describe('ttlroom-mcp bundled skill MCP protocol (instructions, resources, promp
     expect(instructions).toContain('watchUrl');
     expect(instructions).toContain('guestInviteUrl');
     expect(instructions).toContain('guestPrompt');
+    expect(instructions).toContain('Both require `user_confirmed: true`');
+    expect(instructions).toContain('explicit approval in their own message');
+    expect(instructions).toContain('RAM-only burn handle after `done`');
+    expect(instructions).toContain('terminal `ROOM_CLOSED` for host and guest');
     expect(instructions).toContain(MCP_SKILL_RESOURCE_URI);
   });
 
@@ -219,6 +223,9 @@ describe('ttlroom-mcp bundled skill MCP protocol (instructions, resources, promp
     expect(noTopicResp.result.messages[0]!.content.type).toBe('text');
     expect(noTopicResp.result.messages[0]!.content.text).toContain('ttlroom_create');
     expect(noTopicResp.result.messages[0]!.content.text).toContain('ttlroom://skill');
+    expect(noTopicResp.result.messages[0]!.content.text).toContain('before setting `user_confirmed: true`');
+    expect(noTopicResp.result.messages[0]!.content.text).toContain('only verified `wiped: true` confirms it');
+    expect(noTopicResp.result.messages[0]!.content.text).toContain('`ROOM_CLOSED` from `ttlroom_send` or `ttlroom_wait`');
     expect(noTopicResp.result.messages[0]!.content.text).not.toContain('Task topic:');
 
     // With topic containing newlines & control characters -> sanitized cleanly

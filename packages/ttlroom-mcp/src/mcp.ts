@@ -16,7 +16,7 @@ import {
 } from './tools.js';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.2.0';
+export const MCP_SERVER_VERSION = '0.2.1';
 export const DEFAULT_MAX_FRAME_BYTES = 262_144; // 256 KiB
 export const MCP_DIAGNOSTIC_INTERNAL_ERROR = 'MCP_INTERNAL_ERROR';
 

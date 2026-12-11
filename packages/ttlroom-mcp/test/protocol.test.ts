@@ -261,9 +261,9 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     expect(JSON.stringify(resNet)).not.toContain('proxy-secret');
   });
 
-  it('reports serverInfo.version 0.2.0 and contains upstream PQ relay errors cleanly', async () => {
+  it('reports serverInfo.version 0.2.1 and contains upstream PQ relay errors cleanly', async () => {
     const server = new TTLRoomMcpServer();
-    expect(MCP_SERVER_VERSION).toBe('0.2.0');
+    expect(MCP_SERVER_VERSION).toBe('0.2.1');
 
     const initResp = (await server.handleMessage({
       jsonrpc: '2.0',
@@ -273,7 +273,7 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     })) as { result: { serverInfo: { name: string; version: string }; instructions: string } };
     expect(initResp.result.serverInfo).toEqual({
       name: 'ttlroom-mcp',
-      version: '0.2.0',
+      version: '0.2.1',
     });
     expect(initResp.result.instructions).toContain('pq_e2ee');
 

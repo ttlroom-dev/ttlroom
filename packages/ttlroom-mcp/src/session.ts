@@ -1,6 +1,6 @@
 import { zeroBuffer } from './crypto.js';
 import { zeroPqSessionState } from './pqCrypto.js';
-import type { RoomSession } from './types.js';
+import type { CreateRoomMode, RoomSession } from './types.js';
 
 /**
  * Maximum safe 32-bit signed delay for Node.js setTimeout (~24.8 days).
@@ -9,6 +9,18 @@ import type { RoomSession } from './types.js';
 export const MAX_TIMER_DELAY_MS = 0x7fffffff;
 
 const MAX_EXPIRED_TOMBSTONES = 256;
+const MAX_CLOSED_GUESTS = 256;
+
+export type ClosedRoomHandle = {
+  roomId: string;
+  closed: true;
+} & ({ origin: string; mode: CreateRoomMode; hostToken: string } | { hostToken?: never });
+
+interface ClosedEntry {
+  handle: ClosedRoomHandle;
+  expiresAtMs: number;
+  expired: ExpiredSessionMetadata;
+}
 
 export interface RoomSessionStoreOptions {
   nowFn?: () => number;
@@ -22,16 +34,19 @@ export interface ExpiredSessionMetadata {
 
 export type SessionLookupResult =
   | { status: 'active'; session: RoomSession }
+  | { status: 'closed'; handle: ClosedRoomHandle }
   | { status: 'expired'; expired: ExpiredSessionMetadata }
   | { status: 'missing' };
 
 /**
- * Strictly RAM-only store for active TTLRoom E2EE sessions.
+ * Strictly RAM-only store for active sessions and key-free closed handles.
  * Keys and tokens are NEVER persisted to disk or written to logs.
  * Enforces both passive unref'd TTL expiry timers and use-time expiry erasure.
  */
 export class RoomSessionStore {
   private readonly sessions = new Map<string, RoomSession>();
+  private readonly closedOwners = new Map<string, ClosedEntry>();
+  private readonly closedGuests = new Map<string, ClosedEntry>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly expiredTombstones = new Map<string, ExpiredSessionMetadata>();
   private readonly roomOperations = new Map<string, Promise<void>>();
@@ -66,6 +81,7 @@ export class RoomSessionStore {
   set(session: RoomSession): void {
     this.expiredTombstones.delete(session.roomId);
     this.clearTimer(session.roomId);
+    this.removeClosedHandle(session.roomId);
 
     const existing = this.sessions.get(session.roomId);
     if (existing && existing !== session) {
@@ -90,7 +106,31 @@ export class RoomSessionStore {
     }
 
     this.sessions.set(session.roomId, session);
-    this.scheduleExpiry(session);
+    this.scheduleExpiry(session.roomId, session.expiresAtMs, () => this.zeroAndDeleteIfSame(session, true));
+  }
+
+  /** Replace the exact active instance with a key-free terminal handle until TTL. */
+  retainClosedIfSame(session: RoomSession): void {
+    const { roomId, expiresAtMs } = session;
+    const expiredNow = this.nowFn() >= expiresAtMs;
+    if (this.sessions.get(roomId) !== session || expiredNow) {
+      this.zeroAndDeleteIfSame(session, expiredNow);
+      return;
+    }
+
+    const handle: ClosedRoomHandle = session.role === 'host'
+      ? { roomId, origin: session.origin, mode: session.encryptionMode ?? 'e2ee', hostToken: session.token, closed: true }
+      : { roomId, closed: true };
+    const expired = { roomId, lastSeq: session.lastSeq, expiresAt: session.expiresAt };
+    this.zeroAndDeleteIfSame(session);
+    const entries = session.role === 'host' ? this.closedOwners : this.closedGuests;
+    entries.set(roomId, { handle, expiresAtMs, expired });
+    this.scheduleExpiry(roomId, expiresAtMs, () => this.expireClosed(roomId, expired));
+    if (entries === this.closedGuests && entries.size > MAX_CLOSED_GUESTS) {
+      const oldest = entries.keys().next().value!;
+      this.clearTimer(oldest);
+      this.removeClosedHandle(oldest);
+    }
   }
 
   /**
@@ -103,13 +143,26 @@ export class RoomSessionStore {
     return lookup.status === 'active' ? lookup.session : undefined;
   }
 
+  /** Read closure without making confirmation rejection mutate expiry state. */
+  peekClosed(roomId: string): ClosedRoomHandle | undefined {
+    const entry = this.closedOwners.get(roomId) ?? this.closedGuests.get(roomId);
+    return entry && this.nowFn() < entry.expiresAtMs ? entry.handle : undefined;
+  }
+
   /**
-   * Use-time expiry-checked lookup distinguishing active, expired (just zeroed or
-   * previously reaped), and missing sessions.
+   * Use-time expiry-checked lookup distinguishing active, closed, expired
+   * (just zeroed or previously reaped), and missing sessions.
    */
   getChecked(roomId: string): SessionLookupResult {
     const session = this.sessions.get(roomId);
     if (!session) {
+      const closed = this.closedOwners.get(roomId) ?? this.closedGuests.get(roomId);
+      if (closed) {
+        if (this.nowFn() < closed.expiresAtMs) {
+          return { status: 'closed', handle: closed.handle };
+        }
+        this.expireClosed(roomId, closed.expired);
+      }
       const tombstone = this.expiredTombstones.get(roomId);
       if (tombstone) {
         return { status: 'expired', expired: { ...tombstone } };
@@ -140,7 +193,7 @@ export class RoomSessionStore {
   }
 
   get size(): number {
-    return this.sessions.size;
+    return this.sessions.size + this.closedOwners.size + this.closedGuests.size;
   }
 
   /**
@@ -153,7 +206,7 @@ export class RoomSessionStore {
 
     const session = this.sessions.get(roomId);
     if (!session) {
-      return false;
+      return this.removeClosedHandle(roomId);
     }
     this.wipeSessionFields(session);
     this.sessions.delete(roomId);
@@ -183,8 +236,15 @@ export class RoomSessionStore {
     return true;
   }
 
+  deleteClosedIfSame(handle: ClosedRoomHandle): void {
+    const entry = this.closedOwners.get(handle.roomId) ?? this.closedGuests.get(handle.roomId);
+    if (entry?.handle === handle) {
+      this.zeroAndDelete(handle.roomId);
+    }
+  }
+
   /**
-   * Zeros and deletes every active session in RAM and cancels all expiry timers
+   * Zeros and deletes all sessions and burn handles, and cancels all expiry timers
    * (used on process exit/signals).
    */
   zeroAll(): void {
@@ -197,38 +257,51 @@ export class RoomSessionStore {
       this.wipeSessionFields(session);
     }
     this.sessions.clear();
+    for (const roomId of this.closedOwners.keys()) {
+      this.removeClosedHandle(roomId);
+    }
+    this.closedGuests.clear();
     this.expiredTombstones.clear();
   }
 
-  private scheduleExpiry(session: RoomSession): void {
-    this.clearTimer(session.roomId);
-
-    const remainingMs = session.expiresAtMs - this.nowFn();
+  private scheduleExpiry(roomId: string, expiresAtMs: number, expire: () => void): void {
+    this.clearTimer(roomId);
+    const remainingMs = expiresAtMs - this.nowFn();
     if (remainingMs <= 0) {
-      this.zeroAndDeleteIfSame(session, true);
+      expire();
       return;
     }
 
     const delayMs = Math.min(remainingMs, MAX_TIMER_DELAY_MS);
     const timer = setTimeout(() => {
-      // Session-instance identity guard prevents an old timer from clobbering a replacement session.
-      if (this.sessions.get(session.roomId) !== session) {
-        return;
-      }
-      if (this.timers.get(session.roomId) === timer) {
-        this.timers.delete(session.roomId);
-      }
-      if (this.nowFn() >= session.expiresAtMs) {
-        this.zeroAndDeleteIfSame(session, true);
+      // A timer from a replaced session must not clobber its replacement.
+      if (this.timers.get(roomId) !== timer) return;
+      if (this.nowFn() >= expiresAtMs) {
+        expire();
       } else {
-        this.scheduleExpiry(session);
+        this.scheduleExpiry(roomId, expiresAtMs, expire);
       }
     }, delayMs);
 
     if (typeof timer.unref === 'function') {
       timer.unref();
     }
-    this.timers.set(session.roomId, timer);
+    this.timers.set(roomId, timer);
+  }
+
+  private removeClosedHandle(roomId: string): boolean {
+    const owner = this.closedOwners.get(roomId)?.handle;
+    if (owner?.hostToken !== undefined) {
+      owner.hostToken = '';
+      return this.closedOwners.delete(roomId);
+    }
+    return this.closedGuests.delete(roomId);
+  }
+
+  private expireClosed(roomId: string, expired: ExpiredSessionMetadata): void {
+    this.clearTimer(roomId);
+    this.removeClosedHandle(roomId);
+    this.recordExpiredTombstone(expired);
   }
 
   private clearTimer(roomId: string): void {
@@ -239,7 +312,7 @@ export class RoomSessionStore {
     }
   }
 
-  private recordExpiredTombstone(session: RoomSession): void {
+  private recordExpiredTombstone(session: ExpiredSessionMetadata): void {
     // Store only non-secret metadata (roomId, lastSeq, expiresAt); never keys or tokens.
     this.expiredTombstones.delete(session.roomId);
     this.expiredTombstones.set(session.roomId, {

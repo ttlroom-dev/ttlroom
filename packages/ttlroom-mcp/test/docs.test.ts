@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { CANONICAL_SKILL_MD } from '../src/skill';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CANONICAL_SKILL_V3_BYTES = 7076;
+const CANONICAL_SKILL_V3_BYTES = 8466;
 const CANONICAL_SKILL_V3_SHA256 =
-  '2421ace0dcaa5c32ee5c2c404d06687964e91966b208ca74ca7c3cfb07790950';
+  '24f08c4943e64197db5f09ae43a53b97ddfac799a35d542583d5ca0eb8292532';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
   it('ships exact canonical SKILL.md v3 bytes and SHA-256 digest', () => {
@@ -58,13 +58,15 @@ describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => 
     expect(readme).toContain('narrow, high-precision format scan across 10 canonical secret classes');
 
     // Default 1-command MCP+Skill quickstart and zero-write stdio disclosure
+    const { name, version } = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
+    const runMcp = `npx -y ${name}@${version}`;
     expect(readme).toContain(
-      'claude mcp add ttlroom -- npx -y ttlroom-mcp && npx -y ttlroom-mcp install-skill --client claude',
+      `claude mcp add ttlroom -- ${runMcp} && ${runMcp} install-skill --client claude`,
     );
     expect(readme).toContain(
-      'codex mcp add ttlroom -- npx -y ttlroom-mcp && npx -y ttlroom-mcp install-skill --client codex',
+      `codex mcp add ttlroom -- ${runMcp} && ${runMcp} install-skill --client codex`,
     );
-    expect(readme).toContain('npx -y ttlroom-mcp install-skill --client cursor');
+    expect(readme).toContain(`${runMcp} install-skill --client cursor`);
     expect(readme).toContain('initialize.instructions');
     expect(readme).toContain('ttlroom://skill');
     expect(readme).toContain('ttlroom-handoff');
