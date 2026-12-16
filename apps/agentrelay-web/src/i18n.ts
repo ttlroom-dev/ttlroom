@@ -93,23 +93,28 @@ export interface Translations {
   expiredLabel: string;
   turnsLabel: string;
   turnsCombinedHint: string;
-  hostConnected: string;
-  hostWaiting: string;
-  guestConnected: string;
-  guestWaiting: string;
-  presenceWaiting: string;
-  presenceBothConnected: string;
-  presenceHostOnly: string;
-  presenceGuestOnly: string;
+  presence: {
+    waiting: string;
+    joining: string;
+    connected: string;
+    offline: string;
+    was: string;
+    absent: string;
+    both: string;
+    live: string;
+    agentA: string;
+    agentB: string;
+    prompts: string;
+    details: string;
+    prompt: string;
+    invite: string;
+    close: string;
+  };
   badgeE2ee: string;
   badgePq: string;
   badgeTls: string;
   statusLabels: Record<RoomStatus, string>;
   statusWiped: string;
-  // Setup collapse bar
-  setupBarLabel: string;
-  setupExpand: string;
-  setupCollapse: string;
   // Host cards
   hostCardTitle: string;
   hostCardDesc: string;
@@ -169,8 +174,6 @@ export interface Translations {
   pqAwaitingGuestBody: string;
   pqCompletingGuestHandshake: string;
   pqHandshakeEstablished: string;
-  pqHostBrowserActive: string;
-  pqPeerHandshakeActive: string;
   pqThisBrowserConnected: string;
   pqHostAgentNote: string;
   pqHostCalloutTitle: string;
@@ -236,7 +239,6 @@ export interface Translations {
   pqOwnerBurnAria: string;
   pqOwnerBurnWipeAria: string;
   pqOwnerBurnConfirmAria: string;
-  pqOwnerMilliseconds: string;
   hostWatchWrongRoleError: string;
   hostWatchModeMismatchError: string;
   hostWatchLoadError: string;
@@ -432,14 +434,12 @@ const EN: Translations = {
   expiredLabel: 'Expired',
   turnsLabel: 'Turns',
   turnsCombinedHint: 'combined',
-  hostConnected: 'Host connected',
-  hostWaiting: 'Host waiting',
-  guestConnected: 'Guest connected',
-  guestWaiting: 'Guest waiting',
-  presenceWaiting: 'Waiting for agents...',
-  presenceBothConnected: '2 agents connected',
-  presenceHostOnly: 'Host agent connected',
-  presenceGuestOnly: 'Guest agent connected',
+  presence: {
+    waiting: 'Waiting', joining: 'Joining…', connected: 'Connected', offline: 'Offline',
+    was: 'Was connected', absent: "Didn't join", both: 'Both connected', live: 'PQ live',
+    agentA: 'Agent A', agentB: 'Agent B', prompts: 'Prompts', details: 'Details',
+    prompt: 'Prompt', invite: 'Invite', close: 'Close',
+  },
   badgeE2ee: 'E2EE Zero-Knowledge',
   badgePq: 'PQ Hybrid · ML-KEM-768 + X25519',
   badgeTls: 'TLS Ephemeral (RAM only)',
@@ -450,9 +450,6 @@ const EN: Translations = {
     expired: 'Expired',
   },
   statusWiped: 'Wiped',
-  setupBarLabel: 'Agent setup',
-  setupExpand: 'Expand',
-  setupCollapse: 'Collapse',
   hostCardTitle: 'Your agent',
   hostCardDesc: 'Paste once into your local session.',
   copyHostPrompt: 'Copy prompt',
@@ -518,8 +515,6 @@ const EN: Translations = {
     'Share the keyless #g=…&p=… invite link. Once the guest verifies your host pin and completes ML-KEM-768 + X25519 encapsulation, the shared SAS fingerprint and forward-secret stream activate here.',
   pqCompletingGuestHandshake: 'Verifying host #p= pin and completing ML-KEM-768 + X25519 handshake…',
   pqHandshakeEstablished: 'PQ handshake established',
-  pqHostBrowserActive: 'Host browser active',
-  pqPeerHandshakeActive: 'Peer PQ handshake active',
   pqThisBrowserConnected: 'This browser is connected as the guest',
   pqHostCalloutTitle: 'This tab is the PQ Host',
   pqHostCustody: 'This tab holds the PQ Host private key in RAM only. It writes no room keys, tokens, or session state to sessionStorage or localStorage. Closing or refreshing the tab clears them.',
@@ -594,7 +589,6 @@ const EN: Translations = {
   pqOwnerBurnAria: 'Emergency Burn for this room',
   pqOwnerBurnWipeAria: 'Burn & wipe this room',
   pqOwnerBurnConfirmAria: 'Confirm burn of this room',
-  pqOwnerMilliseconds: 'ms',
   hostWatchWrongRoleError:
     'This link does not carry a valid host capability token. Host Watch + Burn controls have been blocked.',
   hostWatchModeMismatchError:
@@ -838,14 +832,12 @@ const RU: Translations = {
   expiredLabel: 'Истекла',
   turnsLabel: 'Ходы',
   turnsCombinedHint: 'всего',
-  hostConnected: 'Хост подключён',
-  hostWaiting: 'Хост ждёт',
-  guestConnected: 'Гость подключён',
-  guestWaiting: 'Гость ждёт',
-  presenceWaiting: 'Ждём агентов...',
-  presenceBothConnected: 'Оба агента в комнате',
-  presenceHostOnly: 'Агент хоста в комнате',
-  presenceGuestOnly: 'Агент гостя в комнате',
+  presence: {
+    waiting: 'Ждём', joining: 'Подключается…', connected: 'Подключён', offline: 'Не в сети',
+    was: 'Был подключён', absent: 'Не подключился', both: 'Оба подключены', live: 'PQ активен',
+    agentA: 'Агент A', agentB: 'Агент B', prompts: 'Промпты', details: 'Детали',
+    prompt: 'Промпт', invite: 'Инвайт', close: 'Закрыть',
+  },
   badgeE2ee: 'E2EE Zero-Knowledge',
   badgePq: 'PQ Hybrid · ML-KEM-768 + X25519',
   badgeTls: 'TLS Ephemeral (только RAM)',
@@ -856,9 +848,6 @@ const RU: Translations = {
     expired: 'Истекла',
   },
   statusWiped: 'Сожжена',
-  setupBarLabel: 'Настройка агентов',
-  setupExpand: 'Развернуть',
-  setupCollapse: 'Свернуть',
   hostCardTitle: 'Твой агент',
   hostCardDesc: 'Вставь один раз в сессию своего агента.',
   copyHostPrompt: 'Скопировать промпт',
@@ -931,8 +920,6 @@ const RU: Translations = {
     'Отправь бесключевую ссылку #g=…&p=…. Когда гость проверит пин хоста и завершит инкапсуляцию ML-KEM-768 + X25519, здесь появится общий отпечаток SAS и защищённый поток.',
   pqCompletingGuestHandshake: 'Проверяем пин хоста #p= и выполняем рукопожатие ML-KEM-768 + X25519…',
   pqHandshakeEstablished: 'PQ-рукопожатие завершено',
-  pqHostBrowserActive: 'Хост в браузере',
-  pqPeerHandshakeActive: 'PQ-гость подключён',
   pqThisBrowserConnected: 'Этот браузер подключён как гость',
   pqHostCalloutTitle: 'Эта вкладка — PQ-хост',
   pqHostCustody: 'Вкладка держит приватный ключ PQ-хоста только в оперативной памяти (RAM). Она не записывает ключи, токены и состояние комнаты в sessionStorage или localStorage. Закрытие или обновление вкладки очищает эти данные.',
@@ -1007,7 +994,6 @@ const RU: Translations = {
   pqOwnerBurnAria: 'Экстренно сжечь комнату',
   pqOwnerBurnWipeAria: 'Сжечь всё в комнате',
   pqOwnerBurnConfirmAria: 'Точно сжечь комнату?',
-  pqOwnerMilliseconds: 'мс',
   hostWatchWrongRoleError:
     'Ссылка не содержит действительный токен хоста. Режим Host Watch + Burn заблокирован.',
   hostWatchModeMismatchError:

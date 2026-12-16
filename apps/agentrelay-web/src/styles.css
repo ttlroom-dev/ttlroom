@@ -1918,50 +1918,6 @@ pre:focus-visible,
   min-width: 0;
 }
 
-.setup-bar-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.setup-collapsed-bar {
-  background: var(--ttl-glass-card);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--ttl-hairline);
-  border-radius: 18px;
-  box-shadow: var(--ttl-shadow-msg);
-  padding: 10px 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  animation: panelOpen 200ms ease-out both;
-}
-
-.setup-collapsed-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ttl-ink-soft);
-}
-
-.handoff-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: 16px;
-}
-
-.handoff-grid-single {
-  grid-template-columns: minmax(0, 1fr);
-}
-
 .handoff-card {
   background: var(--ttl-glass-card);
   backdrop-filter: blur(16px);
@@ -2683,39 +2639,11 @@ pre:focus-visible,
   flex-wrap: wrap;
 }
 
-.stream-footer-left,
 .stream-footer-right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-
-.presence-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 30px;
-  padding: 0 12px;
-  background: var(--ttl-surface);
-  border: 1px solid var(--ttl-hairline);
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ttl-muted);
-}
-
-.presence-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ttl-muted-light);
-  animation: breathe 2.2s ease-in-out infinite;
-  flex-shrink: 0;
-}
-
-.presence-dot.connected {
-  background: var(--ttl-emerald-dot);
 }
 
 .meta-chip {
@@ -3078,16 +3006,6 @@ pre:focus-visible,
 }
 
 /* Keyframes */
-@keyframes breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.38;
-  }
-}
-
 @keyframes burnPulse {
   0%,
   100% {
@@ -3339,10 +3257,6 @@ pre:focus-visible,
     border-radius: 14px;
   }
 
-  .handoff-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .handoff-card {
     padding: 18px 16px;
   }
@@ -3432,3 +3346,238 @@ pre:focus-visible,
     transition: none !important;
   }
 }
+
+/* Room presence. Keep the action row mounted while the description folds. */
+.room-presence {
+  --presence-text: #047857;
+  --presence-stroke: #059669;
+  --signal: var(--presence-stroke);
+  --motion: cubic-bezier(.32,0,.24,1);
+  --rail: 92px;
+  min-width: 0;
+  position: relative;
+  background: var(--ttl-surface);
+  border-radius: 18px;
+}
+:root[data-theme='dark'] .room-presence { --presence-text: #34d399; --presence-stroke: #34d399; }
+.room-presence[data-violet=true] { --signal: var(--ttl-violet); }
+.presence-bar, .presence-head, .presence-actions, .presence-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.presence-bar {
+  height: 52px;
+  font-size: 12px;
+  white-space: nowrap;
+  padding: 6px 9px;
+  color: var(--ttl-muted);
+}
+.presence-bar strong { margin-right: auto; }
+.presence-rail-caption { display: none; }
+.presence-new b { display: none; }
+.room-presence[data-folded=true] {
+  box-shadow: inset 0 0 0 1px var(--ttl-emerald-border);
+  background: color-mix(in srgb, var(--ttl-surface), var(--presence-stroke) 4%);
+}
+.room-presence[data-folded=true] .presence-bar strong {
+  color: var(--presence-text);
+  animation: presence-reveal 180ms 140ms ease-out backwards;
+}
+.room-presence .presence-bar strong[data-offline=true] { color: var(--ttl-muted); }
+.presence-slot, .presence-body { display: grid; grid-template-rows: 1fr; min-width: 0; }
+.presence-slot { transition: grid-template-rows 320ms 100ms var(--motion); }
+.presence-slot > div, .presence-body > div { min-height: 0; min-width: 0; overflow: clip; }
+.presence-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr);
+  align-items: start;
+  transition: opacity 100ms ease-out;
+}
+[data-stage=none] .presence-grid { align-items: stretch; }
+[data-folded=true] .presence-grid { opacity: 0; }
+.presence-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--ttl-hairline-strong);
+  border-radius: 18px;
+  background: var(--ttl-surface);
+}
+.presence-card[data-status=connected] {
+  border-color: var(--ttl-emerald-border);
+  background: color-mix(in srgb, var(--ttl-surface), var(--presence-stroke) 5%);
+}
+.presence-card[data-status=joining] { border-color: var(--ttl-violet-border); background: var(--ttl-violet-soft); }
+.presence-head { min-height: 62px; padding: 1px 10px; flex-wrap: wrap; }
+.presence-actions { margin-left: auto; }
+.room-presence button { min-width: 40px; min-height: 40px; font-size: 12px; padding-inline: 9px; }
+.room-presence button:focus-visible { outline-offset: -3px; }
+[data-compact=true] .presence-actions .btn-copy {
+  color: var(--presence-text);
+  background: var(--ttl-surface);
+  border-color: var(--ttl-emerald-border);
+}
+.presence-badge {
+  color: var(--ttl-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 7px;
+  border: 1px solid var(--ttl-hairline-strong);
+  background: var(--ttl-chip-bg);
+  border-radius: 999px;
+}
+.presence-badge i {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px dashed currentColor;
+  position: relative;
+}
+[data-status=connected] .presence-badge {
+  background: var(--ttl-emerald-soft);
+  color: var(--presence-text);
+  border-color: var(--ttl-emerald-border);
+}
+[data-status=connected] .presence-badge i { background: var(--presence-stroke); border: none; }
+[data-status=connected] .presence-badge i::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 2px;
+  width: 5px;
+  height: 8px;
+  transform: rotate(45deg);
+  border: solid var(--ttl-surface);
+  border-width: 0 1.5px 1.5px 0;
+}
+[data-status=joining] .presence-badge {
+  color: var(--ttl-violet);
+  background: var(--ttl-violet-soft);
+  border-color: var(--ttl-violet-border);
+}
+[data-status=joining] .presence-badge i { border-style: solid; background: linear-gradient(90deg,currentColor 50%, transparent 50%); }
+[data-status=offline] .presence-badge i, [data-status=was] .presence-badge i { border-style: solid; }
+[data-status=offline] .presence-badge i::after, [data-status=was] .presence-badge i::after {
+  content: '';
+  position: absolute;
+  inset: 2px 3px;
+  border-inline: 1.5px solid;
+}
+[data-status=was] .presence-badge i::after { inset: 45% 2px; border: none; background: currentColor; }
+.presence-body { transition: grid-template-rows 360ms var(--motion); }
+[data-stage=none] .presence-body { flex: 1; }
+[data-compact=true] .presence-body, [data-folded=true] .presence-slot { grid-template-rows: 0fr; }
+[data-compact=true] .presence-body { transition-delay: 60ms; }
+.presence-copy {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  gap: 8px;
+  padding: 0 14px 10px;
+  transition: opacity 100ms ease-out;
+}
+.presence-copy .card-actions { margin-top: auto; }
+.presence-copy .fragment-chip { max-width: 100%; }
+[data-compact=true] .presence-copy { opacity: 0; }
+.presence-bridge {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  color: var(--signal);
+  position: relative;
+}
+.presence-bridge svg { fill: none; stroke: currentColor; stroke-width: 1.5; overflow: visible; }
+.presence-track, .presence-lock { grid-area: 1 / 1; position: relative; }
+.presence-track { width: var(--rail); height: 20px; }
+.presence-track svg { width: 100%; height: 100%; opacity: .75; }
+:is([data-stage=none], [data-stage=closed]) .presence-bridge { color: var(--ttl-muted); }
+:is([data-stage=none], [data-stage=closed]) .presence-track svg { stroke-dasharray: 2 4; opacity: .45; }
+[data-direction=ba] .presence-track { transform: scaleX(-1); }
+.presence-arrow {
+  position: absolute; right: 3px; top: 7px; width: 6px; height: 6px;
+  border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg);
+}
+.presence-lock {
+  width: 24px; height: 24px; border: 1px solid var(--ttl-hairline-strong);
+  border-radius: 50%; background: var(--ttl-surface); display: grid; place-items: center;
+}
+.presence-lock svg { width: 14px; }
+.presence-lock path { transform-box: fill-box; transform-origin: right bottom; transform: translateY(-1.5px) rotate(22deg); }
+[data-sealed=true] .presence-lock path { transform: none; }
+[data-phase=seal] .presence-lock path { animation: presence-close 200ms cubic-bezier(.25,.75,.25,1); }
+[data-phase=seal] .presence-lock::before {
+  content: ''; position: absolute; inset: -1px; border: 1px solid; border-radius: inherit;
+  animation: presence-ring 200ms cubic-bezier(.25,.75,.25,1) both;
+}
+.presence-photon, .presence-in {
+  position: absolute; top: 8px; left: -2px; width: 4px; height: 4px; border-radius: 50%;
+  background: currentColor; box-shadow: 0 0 6px 2px color-mix(in srgb,currentColor 24%,transparent);
+  animation: presence-flight 2000ms linear both;
+}
+.presence-photon::before {
+  content: ''; position: absolute; inset: 1px 2px 1px -9px;
+  background: linear-gradient(90deg,transparent,currentColor);
+}
+[data-stage=joining] .presence-photon { animation-iteration-count: 2; }
+.presence-in { animation: presence-converge 360ms linear both; }
+.presence-in.reverse { left: auto; right: -2px; --sign: -1; }
+.presence-caption {
+  position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+  font-size: 11px; font-weight: 650; white-space: nowrap; color: var(--presence-text);
+}
+@keyframes presence-flight {
+  0% { transform: translateX(0); opacity: 0; }
+  5%, 44% { opacity: 1; }
+  49%, 100% { transform: translateX(var(--rail)); opacity: 0; }
+}
+@keyframes presence-converge {
+  from { transform: translateX(0); opacity: 0; }
+  28%, 72% { opacity: 1; }
+  to { transform: translateX(calc(var(--sign,1) * var(--rail) / 2)); opacity: 0; }
+}
+@keyframes presence-ring { from { opacity: .58; } to { opacity: 0; transform: scale(1.58); } }
+@keyframes presence-close { from { transform: translateY(-1.5px) rotate(22deg); } to { transform: none; } }
+@keyframes presence-reveal { from { opacity: 0; } to { opacity: 1; } }
+@media (max-width: 960px) {
+  .room-presence button { font-size: 11px; padding-inline: 5px; }
+  .presence-head, .presence-actions, .presence-badge { gap: 3px; }
+  .presence-head { padding-inline: 5px; }
+  .presence-head .step-badge, .presence-badge { padding-inline: 4px; font-size: 11px; }
+}
+@media (max-width: 720px) {
+  .room-presence { --rail: 40px; }
+  .presence-grid { grid-template-columns: minmax(0,1fr); grid-template-rows: auto 40px auto; }
+  .presence-head { min-height: 42px; }
+  .presence-card[data-compact=true] { border-radius: 22px; }
+  .presence-bridge { height: 40px; }
+  .presence-track { transform: rotate(90deg); }
+  [data-direction=ba] .presence-track { transform: rotate(-90deg); }
+  .presence-lock { width: 18px; height: 18px; }
+  .presence-lock svg { width: 11px; }
+  .presence-caption { display: none; }
+  .presence-rail-caption {
+    display: inline; position: absolute; left: calc(50% + 14px);
+    font-size: 11px; font-weight: 650; color: var(--presence-text); white-space: nowrap;
+  }
+  .presence-new:not(.is-on) span { display: none; }
+  .presence-new:not(.is-on) b { display: inline; font-size: 18px; }
+  .presence-bar:has(.presence-new.is-on) strong { display: none; }
+  .presence-new.is-on { margin-left: auto; }
+  .presence-bar { padding-inline: 4px; gap: 3px; font-size: 11px; }
+  .presence-copy { padding-inline: 9px; gap: 6px; }
+}
+@media (max-width: 360px) {
+  .presence-rail-caption { display: none; }
+  .presence-caption { display: inline; position: static; margin-left: 5px; font-size: 10px; }
+  .presence-bar { font-size: 10px; }
+  .presence-bar button svg { display: none; }
+  .presence-actions button { font-size: 10.5px; padding-inline: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-presence *, .room-presence *::before, .room-presence *::after { animation: none !important; transition: none !important; }
+}
+[data-instant=true] .presence-slot, [data-instant=true] .presence-grid, [data-instant=true] .presence-body,
+[data-instant=true] .presence-copy, .room-presence[data-instant=true] .presence-bar strong,
+.room-presence[data-stage=closed] * { animation: none; transition: none; }

@@ -239,6 +239,8 @@ function parsePartialStatusFields(raw: unknown): Partial<RoomStatusResponse> {
   const direction = normalizeDirection(data.direction);
   if (direction) patch.direction = direction;
 
+  if (typeof data.hostActive === 'boolean') patch.hostActive = data.hostActive;
+  if (typeof data.guestActive === 'boolean') patch.guestActive = data.guestActive;
   if (typeof data.hostConnected === 'boolean') {
     patch.hostConnected = data.hostConnected;
   }
@@ -340,6 +342,8 @@ function parseFullStatusResponse(raw: unknown, fallbackRoomId: string): RoomStat
     lastSeq: partial.lastSeq,
     hostConnected,
     guestConnected,
+    hostActive: partial.hostActive,
+    guestActive: partial.guestActive,
     hostLastSeenAt: typeof data.hostLastSeenAt === 'string' ? data.hostLastSeenAt : null,
     guestLastSeenAt: typeof data.guestLastSeenAt === 'string' ? data.guestLastSeenAt : null,
     closedAt: partial.closedAt ?? null,
@@ -527,16 +531,23 @@ function buildAuthHeaders(
   return { Authorization: `Bearer ${token}` };
 }
 
+function readHeaders(token: string, mode: AuthHeaderMode, observe: boolean) {
+  const headers = buildAuthHeaders(token, mode);
+  if (observe) headers['X-TTLRoom-Observe'] = '1';
+  return headers;
+}
+
 export async function getRoomStatus(
   roomId: string,
   token: string,
   signal?: AbortSignal,
   authHeaderMode: AuthHeaderMode = 'authorization',
+  observe = false,
 ): Promise<RoomStatusResponse> {
   const base = getApiBaseUrl();
   const res = await fetch(`${base}/api/rooms/${encodeURIComponent(roomId)}/status`, {
     method: 'GET',
-    headers: buildAuthHeaders(token, authHeaderMode),
+    headers: readHeaders(token, authHeaderMode, observe),
     signal,
   });
 
@@ -560,6 +571,7 @@ export async function fetchRoomMessages(
   wait = 25,
   signal?: AbortSignal,
   authHeaderMode: AuthHeaderMode = 'authorization',
+  observe = false,
 ): Promise<FetchMessagesResult> {
   const base = getApiBaseUrl();
   const url = `${base}/api/rooms/${encodeURIComponent(roomId)}/messages?after=${encodeURIComponent(
@@ -568,7 +580,7 @@ export async function fetchRoomMessages(
 
   const res = await fetch(url, {
     method: 'GET',
-    headers: buildAuthHeaders(token, authHeaderMode),
+    headers: readHeaders(token, authHeaderMode, observe),
     signal,
   });
 
@@ -815,6 +827,8 @@ export interface SubscribeRoomOptions {
   roomId: string;
   token: string;
   authHeaderMode?: AuthHeaderMode;
+  observe?: boolean;
+  onSnapshot?: () => void;
   expiresAt?: string;
   initialAfter?: number;
   pollWaitSeconds?: number;
@@ -926,6 +940,8 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
     roomId,
     token,
     authHeaderMode = 'authorization',
+    observe = false,
+    onSnapshot,
     expiresAt: initialExpiresAt,
     initialAfter = 0,
     pollWaitSeconds = 25,
@@ -1030,6 +1046,7 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
     const record = parsed as Record<string, unknown>;
 
     if (evt.event === 'snapshot') {
+      onSnapshot?.();
       markSseEstablished();
       const statusPatch = parsePartialStatusFields(record);
       trackExpiryFromPatch(statusPatch);
@@ -1065,6 +1082,8 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
     if (evt.event === 'presence') {
       markSseEstablished();
       const presencePatch: Partial<RoomStatusResponse> = {};
+      if (typeof record.hostActive === 'boolean') presencePatch.hostActive = record.hostActive;
+      if (typeof record.guestActive === 'boolean') presencePatch.guestActive = record.guestActive;
       if (typeof record.hostConnected === 'boolean') {
         presencePatch.hostConnected = record.hostConnected;
       }
@@ -1187,6 +1206,7 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
     }
 
     onTransportChange?.('polling');
+    let firstPoll = true;
 
     while (!signal.aborted && !terminal) {
       if (isPastExpiry()) {
@@ -1205,10 +1225,13 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
           pollWaitSeconds,
           signal,
           authHeaderMode,
+          observe,
         );
         if (signal.aborted) {
           return;
         }
+        if (firstPoll) onSnapshot?.();
+        firstPoll = false;
         if (result.messages.length > 0) {
           for (const m of result.messages) {
             if (m.seq > lastSeq) {
@@ -1309,7 +1332,7 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
         method: 'GET',
         headers: {
           Accept: 'text/event-stream',
-          ...buildAuthHeaders(token, authHeaderMode),
+          ...readHeaders(token, authHeaderMode, observe),
         },
         signal: sseController.signal,
       });

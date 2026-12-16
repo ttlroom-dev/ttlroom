@@ -117,6 +117,8 @@ export interface RoomStatusResponse {
   lastSeq?: number;
   hostConnected: boolean;
   guestConnected: boolean;
+  hostActive?: boolean;
+  guestActive?: boolean;
   hostLastSeenAt?: string | null;
   guestLastSeenAt?: string | null;
   closedAt?: string | null;
@@ -214,6 +216,8 @@ export interface HostSession {
   messageCount: number;
   hostConnected: boolean;
   guestConnected: boolean;
+  hostActive?: boolean;
+  guestActive?: boolean;
 }
 
 export type FeedbackRating = 'helpful' | 'issue';

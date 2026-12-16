@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -119,6 +120,7 @@ function useRoomStatusPoll({
   token,
   expiresAt,
   authHeaderMode,
+  observe = false,
   onStatus,
   onAccessError,
 }: {
@@ -126,6 +128,7 @@ function useRoomStatusPoll({
   token: string | undefined;
   expiresAt: string | undefined;
   authHeaderMode?: AuthHeaderMode;
+  observe?: boolean;
   onStatus: (status: Partial<RoomStatusResponse>) => boolean | void;
   onAccessError?: (error: AgentRelayApiError) => void;
 }) {
@@ -138,7 +141,7 @@ function useRoomStatusPoll({
     const poll = async () => {
       if (signal.aborted || isTimestampExpired(expiresAt)) return;
       try {
-        const status = await getRoomStatus(roomId, token, signal, authHeaderMode);
+        const status = await getRoomStatus(roomId, token, signal, authHeaderMode, observe);
         if (signal.aborted) return;
         if (onStatus(status) === false || status.wiped || status.status === 'expired' ||
             isTimestampExpired(status.expiresAt)) return;
@@ -166,7 +169,7 @@ function useRoomStatusPoll({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [roomId, token, expiresAt, authHeaderMode, onStatus, onAccessError]);
+  }, [roomId, token, expiresAt, authHeaderMode, observe, onStatus, onAccessError]);
 }
 
 function useCountdownClock(active: boolean, setNowMs: (nowMs: number) => void, intervalMs = 1000) {
@@ -397,7 +400,7 @@ function writeStoredHostSession(session: HostSession | null): void {
       );
       return;
     }
-    window.sessionStorage.setItem(HOST_SESSION_STORAGE_KEY, JSON.stringify(session));
+    window.sessionStorage.setItem(HOST_SESSION_STORAGE_KEY, JSON.stringify({ ...session, hostActive: undefined, guestActive: undefined }));
   } catch {
     // ignore storage errors
   }
@@ -880,11 +883,195 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
   );
 }
 
+function usePresenceSnapshot() {
+  const [version, setVersion] = useState(0);
+  const hydrate = useCallback(() => setVersion(v => v + 1), []);
+  return [version, hydrate] as const;
+}
+
+type PresencePhase = 'idle' | 'flight' | 'converge' | 'seal' | 'hold' | 'ready';
+type RoleCard = { actions: ReactNode; body: ReactNode; preview: boolean };
+
+function RoomPresence({ room, locale, snapshot, closed, ownerPq, host, guest, dialog, newRoom, resetPreviews }: {
+  room: RoomStatusResponse | HostSession;
+  locale: Locale;
+  snapshot: number;
+  closed: boolean;
+  ownerPq?: boolean;
+  host?: RoleCard;
+  guest?: RoleCard;
+  dialog?: boolean;
+  newRoom?: ReactNode;
+  resetPreviews?: () => void;
+}) {
+  const t = getTranslations(locale);
+  const labels = t.presence;
+  const pq = room.encryptionMode === 'pq_e2ee';
+  const established = pq && room.pqHandshakeState === 'established';
+  const hostJoined = room.hostConnected || Boolean(ownerPq) || (pq && !!guest);
+  const guestJoined = room.guestConnected || established;
+  const joining = pq && guestJoined && !established;
+  const count = Number(hostJoined) + Number(guestJoined && !joining);
+  const both = count === 2;
+  function state(joined: boolean, active: boolean, pending = false) {
+    if (closed) return joined ? 'was' : 'absent';
+    if (!joined) return 'waiting';
+    if (!active) return 'offline';
+    return pending ? 'joining' : 'connected';
+  }
+  const hostState = state(hostJoined, room.hostConnected ? room.hostActive ?? true : hostJoined);
+  const guestState = state(guestJoined, room.guestActive ?? guestJoined, joining);
+  const hostName = pq ? labels.agentA : t.roleHost;
+  const guestName = pq ? labels.agentB : t.roleGuest;
+  const offline = [hostState === 'offline' && hostName, guestState === 'offline' && guestName].filter(Boolean).join(' + ');
+  const live = pq ? labels.live : room.encryptionMode === 'e2ee' ? `${labels.both} · E2EE` : labels.both;
+  const summary = offline ? `${offline} · ${labels.offline}` : both && !closed ? live : `${count}/2`;
+  const stage = closed ? 'closed' : both ? 'both' : joining ? 'joining' : hostJoined ? 'host' : guestJoined ? 'guest' : 'none';
+  const [phase, setPhase] = useState<PresencePhase>(both ? 'ready' : 'idle');
+  const [disclosure, setDisclosure] = useState<'auto' | 'open' | 'closed'>('auto');
+  const [focused, setFocused] = useState<string>();
+  const pair = useRef<HTMLDivElement>(null);
+  const [quiet, setQuiet] = useState(() => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+  const previous = useRef({ stage, snapshot });
+  const [instant, setInstant] = useState(true);
+
+  useLayoutEffect(() => {
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const change = () => setQuiet(!!media?.matches);
+    media?.addEventListener?.('change', change);
+    return () => media?.removeEventListener?.('change', change);
+  }, []);
+
+  // Only a new logical milestone can start a beat. Activity flips leave it alone.
+  useLayoutEffect(() => {
+    const prev = previous.current;
+    previous.current = { stage, snapshot };
+    const hydrate = prev.snapshot !== snapshot || prev.stage === stage || closed;
+    setInstant(hydrate);
+    if (closed) setDisclosure('auto');
+    if (hydrate) {
+      setPhase(both ? 'ready' : 'idle');
+      return;
+    }
+    if (!both) {
+      if (quiet) {
+        setPhase('idle');
+        return;
+      }
+      setPhase('flight');
+      const timer = window.setTimeout(() => setPhase('idle'), joining ? 2980 : 980);
+      return () => window.clearTimeout(timer);
+    }
+    setPhase(quiet ? 'hold' : 'converge');
+    const timers = quiet ? [] : [
+      window.setTimeout(() => setPhase('seal'), 360),
+      window.setTimeout(() => setPhase('hold'), 560),
+    ];
+    timers.push(window.setTimeout(() => setPhase('ready'), quiet ? 800 : 1360));
+    return () => timers.forEach(timer => window.clearTimeout(timer));
+  }, [stage, snapshot, quiet, closed, both, joining]);
+
+  const focusedRole = () => {
+    const target = document.activeElement;
+    if (target && pair.current?.contains(target) && target.matches(':focus-visible')) {
+      return target.closest<HTMLElement>('[data-role]')?.dataset.role;
+    }
+    return undefined;
+  };
+  const checkFocus = () => {
+    if (pair.current) setFocused(focusedRole());
+  };
+  // Guards can postpone the first fold. Only the disclosure can reopen it.
+  const canFold = disclosure === 'auto' && both && !closed && phase === 'ready' &&
+    !focused && !host?.preview && !guest?.preview && !dialog;
+  useLayoutEffect(() => {
+    if (!canFold) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled && !focusedRole()) setDisclosure('closed');
+    });
+    return () => { cancelled = true; };
+  }, [canFold]);
+
+  const folded = !closed && disclosure === 'closed';
+  const sealed = both && phase !== 'converge' && !closed;
+  function card(role: 'host' | 'guest', name: string, badge: ReturnType<typeof state>, content?: RoleCard) {
+    const compact = !closed && disclosure !== 'open' && !content?.preview && focused !== role &&
+      (badge === 'connected' || badge === 'offline');
+    return (
+      <section className="presence-card" data-role={role} data-status={badge} data-compact={compact} aria-label={name}>
+        <div className="presence-head">
+          <span className={role === 'host' ? 'step-badge' : 'step-badge violet'}>{name}</span>
+          <span className="presence-badge" data-testid={`${role}-connection-badge`}>
+            <i aria-hidden="true" />{labels[badge]}
+          </span>
+          {content?.actions}
+        </div>
+        {content && <div className="presence-body" inert={compact}><div>
+          <div className="presence-copy">{content.body}</div>
+        </div></div>}
+      </section>
+    );
+  }
+
+  return (
+    <section className="room-presence" data-phase={phase} data-stage={stage} data-instant={instant} data-folded={folded}
+      data-direction={stage === 'guest' ? 'ba' : 'ab'} data-sealed={sealed}
+      data-violet={pq && (guestState === 'joining' || phase === 'converge')}>
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {hostName} · {labels[hostState]}. {guestName} · {labels[guestState]}. {established && !closed && live}
+      </span>
+      <div className="presence-bar" data-testid={folded ? 'setup-collapsed-bar' : undefined}>
+        <strong data-offline={!!offline}>
+          {folded && both && <span aria-hidden="true">{offline ? 'Ⅱ ' : '✓✓ '}</span>}
+          {folded ? summary : `${count}/2`}
+          {!folded && phase === 'hold' && <span className="presence-caption">{summary}</span>}
+        </strong>
+        <button type="button" className="btn-pill-ghost" aria-expanded={!folded} aria-controls="handoff-grid"
+          disabled={closed} data-testid="setup-collapse-toggle"
+          onClick={() => {
+            setInstant(false);
+            if (!folded) resetPreviews?.();
+            setDisclosure(folded ? 'open' : 'closed');
+          }}>
+          {guest ? labels.prompts : labels.details} <ChevronSvg />
+        </button>
+        {newRoom}
+      </div>
+      <div className="presence-slot" inert={folded} id="handoff-grid" ref={pair}
+        onFocus={checkFocus} onBlur={() => queueMicrotask(checkFocus)}>
+        <div>
+          <div className="presence-grid" data-testid="handoff-grid">
+            {card('host', hostName, hostState, host)}
+            <div className="presence-bridge" aria-hidden="true">
+              <div className="presence-track">
+                <svg viewBox="0 0 100 20" preserveAspectRatio="none">
+                  <path vectorEffect="non-scaling-stroke" pathLength="100" d="M0 10H100" />
+                </svg>
+                {!closed && count === 1 && <i className="presence-arrow" />}
+                {phase === 'flight' && <i className="presence-photon" />}
+                {phase === 'converge' && <><i className="presence-in" /><i className="presence-in reverse" /></>}
+              </div>
+              <span className="presence-lock">
+                <svg viewBox="0 0 16 16"><rect x="3.8" y="7" width="8.4" height="6.5" rx="1.3" />
+                  <path d="M5.7 7V5a2.3 2.3 0 1 1 4.6 0v2" /></svg>
+              </span>
+              {phase === 'hold' && <span className="presence-rail-caption">{summary}</span>}
+            </div>
+            {card('guest', guestName, guestState, guest)}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 interface SpectatorPanelProps {
   locale: Locale;
   roomId: string;
   token: string;
   authHeaderMode?: AuthHeaderMode;
+  observe?: boolean;
   encryptionMode: EncryptionMode;
   roomKey: string;
   pqSession?: PqRatchetSession | null;
@@ -892,16 +1079,12 @@ interface SpectatorPanelProps {
   status: RoomStatus;
   wiped: boolean;
   expiresAt: string;
-  hostConnected: boolean;
-  guestConnected: boolean;
+  onSnapshot?: () => void;
   messageCount: number;
   maxTurns: number;
   guideOpen: boolean;
-  showHostPresenceBadges?: boolean;
-  pqHostBrowserActive?: boolean;
   isSealed?: boolean;
   onSealedChange?: (nextSealed: boolean) => void;
-  onWirePacketActivity?: (count: number) => void;
   onStatusUpdate: (patch: Partial<RoomStatusResponse>) => void;
   onMessagesChange?: (messages: DecryptedRoomMessage[]) => void;
 }
@@ -922,16 +1105,13 @@ function SpectatorPanel({
   status,
   wiped,
   expiresAt,
-  hostConnected,
-  guestConnected,
+  observe = false,
+  onSnapshot,
   messageCount,
   maxTurns,
   guideOpen,
-  showHostPresenceBadges = false,
-  pqHostBrowserActive = false,
   isSealed,
   onSealedChange,
-  onWirePacketActivity,
   onStatusUpdate,
   onMessagesChange,
 }: SpectatorPanelProps) {
@@ -988,8 +1168,6 @@ function SpectatorPanel({
   messagesCallbackRef.current = onMessagesChange;
   const sealedChangeCallbackRef = useRef(onSealedChange);
   sealedChangeCallbackRef.current = onSealedChange;
-  const wireActivityCallbackRef = useRef(onWirePacketActivity);
-  wireActivityCallbackRef.current = onWirePacketActivity;
 
   const controlledSealed = isSealed !== undefined ? isSealed : internalSealed;
   const effectiveSealed = isEncryptedMode && controlledSealed;
@@ -1358,10 +1536,6 @@ function SpectatorPanel({
               ...Array.from(pqConsumedSeqsRef.current),
             ]).size
           : sortedWire.length;
-      if (totalObservedMessages > 0) {
-        wireActivityCallbackRef.current?.(totalObservedMessages);
-      }
-
       const patch: Partial<RoomStatusResponse> = {
         messageCount: totalObservedMessages,
       };
@@ -1431,7 +1605,7 @@ function SpectatorPanel({
         return;
       }
       const controller = new AbortController();
-      void fetchRoomMessages(roomId, token, lastSeqRef.current, 0, controller.signal, authHeaderMode)
+      void fetchRoomMessages(roomId, token, lastSeqRef.current, 0, controller.signal, authHeaderMode, observe)
         .then((res) => {
           if (cancelled || controller.signal.aborted) {
             return;
@@ -1484,6 +1658,8 @@ function SpectatorPanel({
       roomId,
       token,
       authHeaderMode,
+      observe,
+      onSnapshot,
       expiresAt,
       initialAfter: lastSeqRef.current,
       onMessages: (batch) => {
@@ -1556,6 +1732,8 @@ function SpectatorPanel({
     roomId,
     token,
     authHeaderMode,
+    observe,
+    onSnapshot,
     encryptionMode,
     roomKey,
     status,
@@ -1743,20 +1921,6 @@ function SpectatorPanel({
           : transport === 'error'
             ? t.transportError
             : t.transportClosed;
-
-  const isPq = encryptionMode === 'pq_e2ee';
-  const pqPeerActive = pqHandshakeState === 'established';
-  // A status request marks the guest as present on the relay. That does not claim the PQ handshake.
-  const anyConnected = isPq ? pqHostBrowserActive || pqPeerActive : hostConnected || guestConnected;
-  const presenceLabel = isPq
-    ? pqHostBrowserActive ? t.pqHostBrowserActive : pqPeerActive ? t.pqThisBrowserConnected : t.presenceWaiting
-    : hostConnected && guestConnected
-      ? t.presenceBothConnected
-      : hostConnected
-        ? t.presenceHostOnly
-        : guestConnected
-          ? t.presenceGuestOnly
-          : t.presenceWaiting;
 
   return (
     <section className="stream-canvas" aria-label={t.spectatorTitle} data-testid="spectator-stream">
@@ -1971,33 +2135,6 @@ function SpectatorPanel({
       )}
 
       <div className="stream-footer">
-        <div className="stream-footer-left">
-          <div className="presence-pill" data-testid="presence-pill">
-            <span className={`presence-dot ${anyConnected ? 'connected' : ''}`} />
-            <span data-testid={pqHostBrowserActive ? 'host-connection-badge' : undefined}>{presenceLabel}</span>
-          </div>
-
-          {showHostPresenceBadges && (
-            <>
-              {!isPq && (
-                <span
-                  className={`meta-chip ${hostConnected ? 'connected' : ''}`}
-                  data-testid="host-connection-badge"
-                >
-                  {hostConnected ? t.hostConnected : t.hostWaiting}
-                </span>
-              )}
-              <span
-                className={`meta-chip ${(isPq ? pqPeerActive : guestConnected) ? 'connected' : ''}`}
-                data-testid="guest-connection-badge"
-              >
-                {isPq ? (pqPeerActive ? t.pqPeerHandshakeActive : t.guestWaiting)
-                  : guestConnected ? t.guestConnected : t.guestWaiting}
-              </span>
-            </>
-          )}
-        </div>
-
         <div className="stream-footer-right">
           <span className="meta-chip" data-testid="turn-counter">
             {t.turnsLabel}: {messageCount} / {maxTurns} ({t.turnsCombinedHint})
@@ -2064,6 +2201,7 @@ function GuestInviteView({
 }: GuestInviteViewProps) {
   const t = getTranslations(locale);
   const [roomStatus, setRoomStatus] = useState<RoomStatusResponse | null>(null);
+  const [snapshot, hydratePresence] = usePresenceSnapshot();
   const [loading, setLoading] = useState(true);
   const [loadErrorState, setLoadErrorState] = useState<GuestLoadErrorState | null>(null);
   const [toast, setToast] = useTransientToast();
@@ -2074,6 +2212,15 @@ function GuestInviteView({
   const [tlsAcknowledged, setTlsAcknowledged] = useState(false);
   const [guestPqSession, setGuestPqSession] = useState<PqRatchetSession | null>(null);
   const guestPqSessionRef = useRef<PqRatchetSession | null>(null);
+  const pendingJoinSnapshot = useRef<number | null>(null);
+  const handleGuestSnapshot = useCallback(() => {
+    // The first stream confirms the local handshake that just started the seal.
+    if (pendingJoinSnapshot.current === inviteGeneration) {
+      pendingJoinSnapshot.current = null;
+      return;
+    }
+    hydratePresence();
+  }, [hydratePresence, inviteGeneration]);
   const heldPqKeysRef = useRef(false);
   const [pqHandshakeBusy, setPqHandshakeBusy] = useState(false);
   const [pqPinMismatch, setPqPinMismatch] = useState(false);
@@ -2083,6 +2230,7 @@ function GuestInviteView({
   const [promptGen, setPromptGen] = useState(0);
 
   const wipeGuestPqSession = useCallback(() => {
+    pendingJoinSnapshot.current = null;
     if (guestPqSessionRef.current) {
       guestPqSessionRef.current.wipe();
       guestPqSessionRef.current = null;
@@ -2180,7 +2328,7 @@ function GuestInviteView({
 
     void (async () => {
       try {
-        const res = await getRoomStatus(invite.roomId, invite.guestToken, controller.signal);
+        const res = await getRoomStatus(invite.roomId, invite.guestToken, controller.signal, 'authorization', true);
         if (controller.signal.aborted || !mountedRef.current) {
           return;
         }
@@ -2387,10 +2535,12 @@ function GuestInviteView({
       );
       if (isRevoked()) return;
       pendingSession = null;
+      pendingJoinSnapshot.current = inviteGeneration;
       setGuestPqSession(session);
       setRoomStatus((prev) => prev && {
         ...prev,
         guestConnected: true,
+        guestActive: true,
         pqHandshakeState: result.pqHandshakeState,
         pqGuestBundle: result.pqGuestBundle,
       });
@@ -2605,6 +2755,8 @@ function GuestInviteView({
       return {
         ...prev,
         ...patch,
+        hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
+        guestConnected: prev.guestConnected || Boolean(patch.guestConnected),
         messageCount: nextMessageCount,
         pqHandshakeState: prev.pqHandshakeState === 'established'
           ? 'established' : patch.pqHandshakeState ?? prev.pqHandshakeState,
@@ -2616,6 +2768,7 @@ function GuestInviteView({
   useRoomStatusPoll({
     roomId: isVerifiedGuest && effectiveStatus === 'closed' && !isPurged ? invite.roomId : undefined,
     token: invite.guestToken,
+    observe: !guestPqSession,
     expiresAt: roomStatus?.expiresAt,
     onStatus: handleStatusUpdate,
   });
@@ -2655,7 +2808,7 @@ function GuestInviteView({
       inFlight = true;
       const controller = new AbortController();
       activeController = controller;
-      void getRoomStatus(invite.roomId, invite.guestToken, controller.signal)
+      void getRoomStatus(invite.roomId, invite.guestToken, controller.signal, 'authorization', !guestPqSession)
         .then((res) => {
           if (
             !active ||
@@ -2715,6 +2868,7 @@ function GuestInviteView({
     isTerminal,
     showSpectator,
     canShowSpectator,
+    guestPqSession,
     pqHandshakeBusy,
     invite.roomId,
     invite.guestToken,
@@ -2998,12 +3152,18 @@ function GuestInviteView({
         )}
       </article>
 
+      {isVerifiedGuest && !isPurged && roomStatus && (
+        <RoomPresence key={inviteGeneration} locale={locale} room={roomStatus}
+          snapshot={snapshot} closed={effectiveStatus === 'closed'} />
+      )}
       {showSpectator && canShowSpectator && roomStatus && (
         <SpectatorPanel
           key={`guest:${invite.roomId}:${inviteGeneration}`}
           locale={locale}
           roomId={invite.roomId}
           token={invite.guestToken}
+          observe={!guestPqSession}
+          onSnapshot={handleGuestSnapshot}
           encryptionMode={roomStatus.encryptionMode}
           roomKey={roomStatus.encryptionMode === 'e2ee' ? invite.key : ''}
           pqSession={roomStatus.encryptionMode === 'pq_e2ee' ? guestPqSession : null}
@@ -3011,8 +3171,6 @@ function GuestInviteView({
           status={effectiveStatus}
           wiped={isWiped}
           expiresAt={roomStatus.expiresAt}
-          hostConnected={roomStatus.hostConnected}
-          guestConnected={roomStatus.guestConnected}
           messageCount={roomStatus.messageCount}
           maxTurns={roomStatus.maxTurns}
           guideOpen={guideOpen}
@@ -3084,6 +3242,7 @@ function HostWatchView({
   const t = getTranslations(locale);
   const isPqOwner = watch.encryptionMode === 'pq_e2ee';
   const [roomStatus, setRoomStatus] = useState<RoomStatusResponse | null>(null);
+  const [snapshot, hydratePresence] = usePresenceSnapshot();
   const [loading, setLoading] = useState(true);
   const [loadErrorState, setLoadErrorState] = useState<GuestLoadErrorState | null>(null);
   const [verifiedForGen, setVerifiedForGen] = useState(false);
@@ -3143,7 +3302,7 @@ function HostWatchView({
     onMessagesSyncRef.current(watchGeneration, watch.roomId, []);
     onStatusSyncRef.current(watchGeneration, watch.roomId, null, false);
 
-    getRoomStatus(watch.roomId, token, controller.signal, 'x-relay-token')
+    getRoomStatus(watch.roomId, token, controller.signal, 'x-relay-token', true)
       .then((res) => {
         if (controller.signal.aborted || !mountedRef.current) {
           return;
@@ -3238,7 +3397,7 @@ function HostWatchView({
       : effectiveRoomStatus.status
     : 'open';
   const isExpired = !isWiped && effectiveStatus === 'expired';
-  useCountdownClock(Boolean(effectiveRoomStatus) && !isWiped && !isExpired, setNowMs, isPqOwner ? 100 : 1000);
+  useCountdownClock(Boolean(effectiveRoomStatus) && !isWiped && !isExpired, setNowMs);
   if (isExpired) {
     expiredForGenRef.current = watchGeneration;
   }
@@ -3326,6 +3485,8 @@ function HostWatchView({
       return {
         ...prev,
         ...patch,
+        hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
+        guestConnected: prev.guestConnected || Boolean(patch.guestConnected),
         messageCount: nextMessageCount,
         wiped: typeof patch.wiped === 'boolean' ? prev.wiped || patch.wiped : prev.wiped,
       };
@@ -3362,6 +3523,7 @@ function HostWatchView({
     token: watch.hostToken,
     expiresAt: effectiveRoomStatus?.expiresAt,
     authHeaderMode: 'x-relay-token',
+    observe: true,
     onStatus: handlePolledStatus,
     onAccessError: handlePollAccessError,
   });
@@ -3495,16 +3657,8 @@ function HostWatchView({
 
             {isPqOwner && canWatch && effectiveRoomStatus && (
               <div className="card-top-row">
-                <span data-testid="pq-owner-handshake">
-                  {effectiveRoomStatus.pqHandshakeState === 'established'
-                    ? t.pqHandshakeEstablished
-                    : t.pqAwaitingGuestTitle}
-                </span>
                 <span data-testid="pq-owner-turns">
                   {t.turnsLabel}: {effectiveRoomStatus.messageCount} / {effectiveRoomStatus.maxTurns}
-                </span>
-                <span data-testid="pq-owner-countdown-ms">
-                  {Math.max(0, Date.parse(effectiveRoomStatus.expiresAt) - nowMs)} {t.pqOwnerMilliseconds}
                 </span>
               </div>
             )}
@@ -3531,6 +3685,10 @@ function HostWatchView({
             </div>
           </article>
 
+          {canWatch && effectiveRoomStatus && (
+            <RoomPresence key={watchGeneration} locale={locale} room={effectiveRoomStatus}
+              snapshot={snapshot} closed={effectiveStatus === 'closed'} ownerPq={isPqOwner} />
+          )}
           {canWatch && !isPqOwner && effectiveRoomStatus && (
             <SpectatorPanel
               key={`host-watch:${watch.roomId}:${watchGeneration}`}
@@ -3538,17 +3696,16 @@ function HostWatchView({
               roomId={watch.roomId}
               token={watch.hostToken}
               authHeaderMode="x-relay-token"
+              observe
+              onSnapshot={hydratePresence}
               encryptionMode="e2ee"
               roomKey={watch.key}
               status={effectiveStatus}
               wiped={isWiped}
               expiresAt={effectiveRoomStatus.expiresAt}
-              hostConnected={effectiveRoomStatus.hostConnected}
-              guestConnected={effectiveRoomStatus.guestConnected}
               messageCount={effectiveRoomStatus.messageCount}
               maxTurns={effectiveRoomStatus.maxTurns}
               guideOpen={guideOpen}
-              showHostPresenceBadges
               isSealed={isSealed}
               onSealedChange={onSealedChange}
               onStatusUpdate={handleStatusUpdate}
@@ -4152,8 +4309,7 @@ export function App() {
   const [hostWatchSealed, setHostWatchSealed] = useState(true);
   const [guestSealed, setGuestSealed] = useState(true);
   const [guestSpectatorVisible, setGuestSpectatorVisible] = useState(false);
-  const [setupCollapsed, setSetupCollapsed] = useState(false);
-  const autoCollapsedRoomRef = useRef<string | null>(null);
+  const [snapshot, hydratePresence] = usePresenceSnapshot();
   const activeHostRoomIdRef = useRef<string | null>(hostSession?.roomId ?? null);
   activeHostRoomIdRef.current = hostSession?.roomId ?? null;
   const hostWipedRef = useRef<boolean>(Boolean(hostSession?.wiped));
@@ -4944,8 +5100,6 @@ export function App() {
   useEffect(() => {
     setHostSealed(true);
     if (!hostSession) {
-      setSetupCollapsed(false);
-      autoCollapsedRoomRef.current = null;
       setHostMessages([]);
     }
   }, [hostSession?.roomId, hostSessionGen]);
@@ -5490,13 +5644,11 @@ export function App() {
         expiresAt: session.expiresAt,
       });
 
-      autoCollapsedRoomRef.current = null;
       activeHostRoomIdRef.current = session.roomId;
       hostWipedRef.current = false;
       hostExpiredRef.current = false;
       pendingFocusTargetRef.current = 'host';
       setHostSealed(true);
-      setSetupCollapsed(false);
       setHostMessages([]);
       setHostSession(session);
       setNowMs(Date.now());
@@ -5618,11 +5770,12 @@ export function App() {
           expiresAt: patch.expiresAt ?? prev.expiresAt,
           maxTurns: patch.maxTurns ?? prev.maxTurns,
           messageCount: nextMessageCount,
-          hostConnected:
-            typeof patch.hostConnected === 'boolean' ? patch.hostConnected : prev.hostConnected,
-          guestConnected:
-            typeof patch.guestConnected === 'boolean' ? patch.guestConnected : prev.guestConnected,
-          pqHandshakeState: patch.pqHandshakeState ?? prev.pqHandshakeState,
+          hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
+          guestConnected: prev.guestConnected || Boolean(patch.guestConnected),
+          hostActive: patch.hostActive ?? prev.hostActive,
+          guestActive: patch.guestActive ?? prev.guestActive,
+          pqHandshakeState: prev.pqHandshakeState === 'established'
+            ? 'established' : patch.pqHandshakeState ?? prev.pqHandshakeState,
           pqHostBundle:
             patch.pqHostBundle !== undefined ? patch.pqHostBundle : prev.pqHostBundle,
           pqGuestBundle:
@@ -5644,10 +5797,6 @@ export function App() {
         return;
       }
       setHostMessages(nextMessages);
-      if (nextMessages.length > 0 && autoCollapsedRoomRef.current !== roomId) {
-        autoCollapsedRoomRef.current = roomId;
-        setSetupCollapsed(true);
-      }
     },
     [],
   );
@@ -5667,24 +5816,6 @@ export function App() {
     },
     [currentHostRoomId, hostSessionGen, handleHostMessagesChange],
   );
-  const handleCurrentHostWireActivity = useCallback(
-    (wireCount: number) => {
-      if (
-        !currentHostRoomId ||
-        activeHostRoomIdRef.current !== currentHostRoomId ||
-        hostSessionGenRef.current !== hostSessionGen ||
-        hostWipedRef.current
-      ) {
-        return;
-      }
-      if (wireCount > 0 && autoCollapsedRoomRef.current !== currentHostRoomId) {
-        autoCollapsedRoomRef.current = currentHostRoomId;
-        setSetupCollapsed(true);
-      }
-    },
-    [currentHostRoomId, hostSessionGen],
-  );
-
   const handleDestroyRoom = async (targetEl?: HTMLElement | null) => {
     if (!hostSession || destroying || hostSession.wiped || !hostSession.hostToken) {
       return;
@@ -5906,9 +6037,7 @@ export function App() {
     setKillArmed(false);
     setDestroying(false);
     setRevealInviteUrl(false);
-    setSetupCollapsed(false);
     setCapsuleMoreOpen(false);
-    autoCollapsedRoomRef.current = null;
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.replaceState(null, '', '/');
       setRoutePathname('/');
@@ -6824,6 +6953,8 @@ export function App() {
               {!hostSession.wiped && hostEffectiveStatus === 'expired' && (
                 <div className="ttl-banner warn" role="status" data-testid="host-expired-banner">
                   {t.roomExpiredBanner}
+                  <button type="button" className="btn-pill-ghost" data-testid="new-room-btn"
+                    onClick={e => handleNewRoomClick(e.currentTarget)}>{t.openNewRoom}</button>
                 </div>
               )}
 
@@ -6858,6 +6989,9 @@ export function App() {
                     }
                     data-testid="host-manual-copy"
                   />
+                  <button className="btn-pill-ghost" type="button" onClick={() => setManualCopy(null)}>
+                    {t.presence.close}
+                  </button>
                 </div>
               )}
 
@@ -6910,19 +7044,103 @@ export function App() {
                       </a>
                     </section>
                   )}
-                  {/* Guided 2-Card Agent Handoff — auto-collapses when live messages arrive */}
-                  {setupCollapsed ? (
-                    <div className="setup-collapsed-bar" data-testid="setup-collapsed-bar">
-                      <div className="setup-collapsed-left">
-                        {hostSession.encryptionMode !== 'pq_e2ee' && <span className="step-badge">{t.roleHost}</span>}
-                        <span className="step-badge violet">{t.roleGuest}</span>
-                        <span>{t.setupBarLabel}</span>
-                      </div>
-                      <div className="capsule-right">
+                  {hostEffectiveStatus !== 'expired' && <RoomPresence
+                    key={`${hostSession.roomId}:${hostSessionGen}`}
+                    locale={locale} room={hostSession} snapshot={snapshot}
+                    closed={hostEffectiveStatus === 'closed'} dialog={!!manualCopy || feedbackModalOpen}
+                    resetPreviews={() => {
+                      setShowHostPreview(false);
+                      setShowGuestPreview(false);
+                      setRevealInviteUrl(false);
+                    }}
+                    newRoom={
+                      <button type="button" className={`btn-pill-ghost presence-new ${newRoomArmed ? 'is-on' : ''}`}
+                        onClick={(e) => handleNewRoomClick(e.currentTarget)} data-testid="new-room-btn"
+                        aria-label={newRoomArmed ? t.newRoomConfirm : t.newRoom}>
+                        <span>{newRoomArmed ? t.newRoomConfirm : t.newRoom}</span>
+                        <b aria-hidden="true">{newRoomArmed ? '✓' : '+'}</b>
+                      </button>
+                    }
+                    host={hostSession.encryptionMode === 'pq_e2ee' ? undefined : {
+                      preview: showHostPreview,
+                      actions: <div className="presence-actions">
                         <button
                           type="button"
-                          className="btn-pill-ghost"
-                          disabled={!guestInviteUrl}
+                          className={`btn-copy ${copiedBtnId === 'host-prompt' ? 'copied' : ''}`}
+                          disabled={hostEffectiveStatus === 'closed' || !hostPrompt}
+                          onClick={(e) =>
+                            void copyWithFeedback(
+                              hostPrompt,
+                              'copiedHostPrompt',
+                              'host-prompt',
+                              t.manualCopyHostPromptItem,
+                              e.currentTarget,
+                            )
+                          }
+                          aria-label={t.copyHostPrompt}
+                          data-testid="copy-host-prompt-btn"
+                        >
+                          {copiedBtnId === 'host-prompt' ? t.copiedShort : t.presence.prompt}
+                        </button>
+                      </div>,
+                      body: <>
+                        <div className="card-top-row">
+                          <span className="fragment-chip" data-testid="host-key-chip">
+                            {hostSession.encryptionMode === 'e2ee'
+                              ? !hostSession.key
+                                ? '#••••••••'
+                                : maskKeyPreview(hostSession.key)
+                              : t.modeTls}
+                          </span>
+                        </div>
+                        <h2 ref={hostHeadingRef} tabIndex={-1} className="card-title">
+                          {t.hostCardTitle}
+                        </h2>
+                        <p className="card-desc">{t.hostCardDesc}</p>
+                        {guideOpen && (
+                          <div className="guide-inline-hint" data-testid="guide-hint-host">
+                            {t.hintHostCard}
+                          </div>
+                        )}
+                        <div className="card-actions">
+                          <button
+                            type="button"
+                            className="preview-toggle"
+                            aria-expanded={showHostPreview}
+                            aria-controls="host-prompt-preview"
+                            disabled={!hostPrompt}
+                            onClick={(e) => {
+                              triggerHaptic('tap', { target: e.currentTarget });
+                              setShowHostPreview((v) => !v);
+                            }}
+                            data-testid="host-preview-btn"
+                          >
+                            <span>
+                              {showHostPreview ? t.hidePromptPreview : t.showPromptPreview}
+                            </span>
+                            <ChevronSvg />
+                          </button>
+                        </div>
+                        {showHostPreview && (
+                          <pre
+                            id="host-prompt-preview"
+                            className="code-panel ar-code-box"
+                            tabIndex={0}
+                            aria-label={t.hostCardTitle}
+                            data-testid="host-prompt-preview"
+                          >
+                            {hostPrompt}
+                          </pre>
+                        )}
+                      </>,
+                    }}
+                    guest={{
+                      preview: showGuestPreview,
+                      actions: <div className="presence-actions">
+                        <button
+                          type="button"
+                          className={`btn-copy ${copiedBtnId === 'guest-link' ? 'copied' : ''}`}
+                          disabled={hostEffectiveStatus === 'closed' || !guestInviteUrl}
                           onClick={(e) =>
                             void copyWithFeedback(
                               guestInviteUrl,
@@ -6932,245 +7150,92 @@ export function App() {
                               e.currentTarget,
                             )
                           }
+                          aria-label={t.copyGuestInviteLink}
+                          data-testid="copy-guest-link-btn"
                         >
-                          {copiedBtnId === 'guest-link' ? t.copiedShort : t.copyGuestInviteLink}
+                          {copiedBtnId === 'guest-link' ? t.copiedShort : t.presence.invite}
                         </button>
+
                         <button
                           type="button"
-                          className={`btn-pill-ghost ${newRoomArmed ? 'is-on' : ''}`}
-                          onClick={(e) => handleNewRoomClick(e.currentTarget)}
-                          data-testid="new-room-btn"
+                          className={`btn-pill-ghost ${copiedBtnId === 'guest-prompt' ? 'is-on' : ''}`}
+                          disabled={hostEffectiveStatus === 'closed' || !guestPrompt}
+                          onClick={(e) =>
+                            void copyWithFeedback(
+                              guestPrompt,
+                              'copiedGuestPrompt',
+                              'guest-prompt',
+                              t.manualCopyGuestPromptItem,
+                              e.currentTarget,
+                            )
+                          }
+                          aria-label={t.copyGuestPrompt}
+                          data-testid="copy-guest-prompt-btn"
                         >
-                          {newRoomArmed ? t.newRoomConfirm : t.newRoom}
+                          {copiedBtnId === 'guest-prompt' ? t.copiedShort : t.presence.prompt}
                         </button>
-                        <button
-                          type="button"
-                          className="btn-pill-ghost"
-                          aria-expanded="false"
-                          aria-controls="handoff-grid"
-                          onClick={(e) => {
-                            triggerHaptic('tap', { target: e.currentTarget });
-                            setSetupCollapsed(false);
-                          }}
-                          data-testid="setup-collapse-toggle"
-                        >
-                          <span>{t.setupExpand}</span>
-                          <ChevronSvg />
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="setup-bar-row">
-                        <button
-                          type="button"
-                          className="btn-pill-ghost"
-                          aria-expanded="true"
-                          aria-controls="handoff-grid"
-                          onClick={(e) => {
-                            triggerHaptic('tap', { target: e.currentTarget });
-                            setSetupCollapsed(true);
-                          }}
-                          data-testid="setup-collapse-toggle"
-                        >
-                          <span>
-                            {t.setupBarLabel} · {t.setupCollapse}
+                      </div>,
+                      body: <>
+                        <div className="card-top-row">
+                          <span
+                            className={`fragment-chip ${revealInviteUrl ? 'revealed' : ''}`}
+                            data-testid="guest-invite-url"
+                            data-masked={revealInviteUrl ? 'false' : 'true'}
+                          >
+                            {revealInviteUrl
+                              ? guestInviteUrl
+                              : maskGuestInviteUrl(guestInviteUrl)}
                           </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          className={`btn-pill-ghost ${newRoomArmed ? 'is-on' : ''}`}
-                          onClick={(e) => handleNewRoomClick(e.currentTarget)}
-                          data-testid="new-room-btn"
-                        >
-                          {newRoomArmed ? t.newRoomConfirm : t.newRoom}
-                        </button>
-                      </div>
-
-                      <div id="handoff-grid" className={`handoff-grid ${hostSession.encryptionMode === 'pq_e2ee' ? 'handoff-grid-single' : ''}`} data-testid="handoff-grid">
-                        {hostSession.encryptionMode !== 'pq_e2ee' && (
-                          <section className="handoff-card" aria-label={t.hostCardTitle}>
-                            <div className="card-top-row">
-                              <span className="step-badge">{t.roleHost}</span>
-                              <span className="fragment-chip" data-testid="host-key-chip">
-                                {hostSession.encryptionMode === 'e2ee'
-                                  ? hostEffectiveStatus === 'expired' || !hostSession.key
-                                    ? '#••••••••'
-                                    : maskKeyPreview(hostSession.key)
-                                  : t.modeTls}
-                              </span>
-                            </div>
-
-                            <h2 ref={hostHeadingRef} tabIndex={-1} className="card-title">
-                              {t.hostCardTitle}
-                            </h2>
-                            <p className="card-desc">{t.hostCardDesc}</p>
-
-                            {guideOpen && (
-                              <div className="guide-inline-hint" data-testid="guide-hint-host">
-                                {t.hintHostCard}
-                              </div>
-                            )}
-
-                            <div className="card-actions">
-                              <button
-                                type="button"
-                                className={`btn-copy ${copiedBtnId === 'host-prompt' ? 'copied' : ''}`}
-                                disabled={!hostPrompt}
-                                onClick={(e) =>
-                                  void copyWithFeedback(
-                                    hostPrompt,
-                                    'copiedHostPrompt',
-                                    'host-prompt',
-                                    t.manualCopyHostPromptItem,
-                                    e.currentTarget,
-                                  )
-                                }
-                                data-testid="copy-host-prompt-btn"
-                              >
-                                {copiedBtnId === 'host-prompt' ? t.copiedShort : t.copyHostPrompt}
-                              </button>
-
-                              <button
-                                type="button"
-                                className="preview-toggle"
-                                aria-expanded={showHostPreview}
-                                aria-controls="host-prompt-preview"
-                                disabled={!hostPrompt}
-                                onClick={(e) => {
-                                  triggerHaptic('tap', { target: e.currentTarget });
-                                  setShowHostPreview((v) => !v);
-                                }}
-                                data-testid="host-preview-btn"
-                              >
-                                <span>
-                                  {showHostPreview ? t.hidePromptPreview : t.showPromptPreview}
-                                </span>
-                                <ChevronSvg />
-                              </button>
-                            </div>
-
-                            {showHostPreview && (
-                              <pre
-                                id="host-prompt-preview"
-                                className="code-panel ar-code-box"
-                                tabIndex={0}
-                                aria-label={t.hostCardTitle}
-                                data-testid="host-prompt-preview"
-                              >
-                                {hostPrompt}
-                              </pre>
-                            )}
-                          </section>
+                        </div>
+                        <h2 className="card-title">{t.guestCardTitle}</h2>
+                        <p className="card-desc">{t.guestCardDesc}</p>
+                        {guideOpen && (
+                          <div className="guide-inline-hint" data-testid="guide-hint-guest">
+                            {t.hintGuestCard}
+                          </div>
                         )}
-
-                        <section className="handoff-card" aria-label={t.guestCardTitle}>
-                          <div className="card-top-row">
-                            <span className="step-badge violet">{t.roleGuest}</span>
-                            <span
-                              className={`fragment-chip ${revealInviteUrl ? 'revealed' : ''}`}
-                              data-testid="guest-invite-url"
-                              data-masked={revealInviteUrl ? 'false' : 'true'}
-                            >
-                              {revealInviteUrl
-                                ? guestInviteUrl
-                                : maskGuestInviteUrl(guestInviteUrl)}
-                            </span>
-                          </div>
-
-                          <h2 className="card-title">{t.guestCardTitle}</h2>
-                          <p className="card-desc">{t.guestCardDesc}</p>
-
-                          {guideOpen && (
-                            <div className="guide-inline-hint" data-testid="guide-hint-guest">
-                              {t.hintGuestCard}
-                            </div>
-                          )}
-
-                          <div className="card-actions">
-                            <button
-                              type="button"
-                              className={`btn-copy ${copiedBtnId === 'guest-link' ? 'copied' : ''}`}
-                              disabled={!guestInviteUrl}
-                              onClick={(e) =>
-                                void copyWithFeedback(
-                                  guestInviteUrl,
-                                  'copiedGuestLink',
-                                  'guest-link',
-                                  t.manualCopyGuestLinkItem,
-                                  e.currentTarget,
-                                )
-                              }
-                              data-testid="copy-guest-link-btn"
-                            >
-                              {copiedBtnId === 'guest-link' ? t.copiedShort : t.copyGuestInviteLink}
-                            </button>
-
-                            <button
-                              type="button"
-                              className={`btn-pill-ghost ${copiedBtnId === 'guest-prompt' ? 'is-on' : ''}`}
-                              disabled={!guestPrompt}
-                              onClick={(e) =>
-                                void copyWithFeedback(
-                                  guestPrompt,
-                                  'copiedGuestPrompt',
-                                  'guest-prompt',
-                                  t.manualCopyGuestPromptItem,
-                                  e.currentTarget,
-                                )
-                              }
-                              data-testid="copy-guest-prompt-btn"
-                            >
-                              {copiedBtnId === 'guest-prompt' ? t.copiedShort : t.copyGuestPrompt}
-                            </button>
-                          </div>
-
-                          <div className="card-actions">
-                            <button
-                              type="button"
-                              className="preview-toggle"
-                              aria-expanded={showGuestPreview}
-                              aria-controls="guest-prompt-preview"
-                              disabled={!guestPrompt}
-                              onClick={(e) => {
-                                triggerHaptic('tap', { target: e.currentTarget });
-                                setShowGuestPreview((v) => !v);
-                              }}
-                              data-testid="guest-preview-btn"
-                            >
-                              <span>{t.previewLabel}</span>
-                              <ChevronSvg />
-                            </button>
-
-                            <button
-                              type="button"
-                              className="preview-toggle"
-                              onClick={(e) => {
-                                triggerHaptic('tap', { target: e.currentTarget });
-                                setRevealInviteUrl((v) => !v);
-                              }}
-                              data-testid="toggle-invite-url-btn"
-                            >
-                              {revealInviteUrl ? t.hideInviteUrl : t.revealInviteUrl}
-                            </button>
-                          </div>
-
-                          {showGuestPreview && (
-                            <pre
-                              id="guest-prompt-preview"
-                              className="code-panel ar-code-box"
-                              tabIndex={0}
-                              aria-label={t.guestCardTitle}
-                              data-testid="guest-prompt-preview"
-                            >
-                              {guestPrompt}
-                            </pre>
-                          )}
-                        </section>
-                      </div>
-                    </>
-                  )}
+                        <div className="card-actions">
+                          <button
+                            type="button"
+                            className="preview-toggle"
+                            aria-expanded={showGuestPreview}
+                            aria-controls="guest-prompt-preview"
+                            disabled={!guestPrompt}
+                            onClick={(e) => {
+                              triggerHaptic('tap', { target: e.currentTarget });
+                              setShowGuestPreview((v) => !v);
+                            }}
+                            data-testid="guest-preview-btn"
+                          >
+                            <span>{t.previewLabel}</span>
+                            <ChevronSvg />
+                          </button>
+                          <button
+                            type="button"
+                            className="preview-toggle"
+                            onClick={(e) => {
+                              triggerHaptic('tap', { target: e.currentTarget });
+                              setRevealInviteUrl((v) => !v);
+                            }}
+                            data-testid="toggle-invite-url-btn"
+                          >
+                            {revealInviteUrl ? t.hideInviteUrl : t.revealInviteUrl}
+                          </button>
+                        </div>
+                        {showGuestPreview && (
+                          <pre
+                            id="guest-prompt-preview"
+                            className="code-panel ar-code-box"
+                            tabIndex={0}
+                            aria-label={t.guestCardTitle}
+                            data-testid="guest-prompt-preview"
+                          >
+                            {guestPrompt}
+                          </pre>
+                        )}
+                      </>,
+                    }}
+                  />}
 
                   {hostSession.encryptionMode === 'pq_e2ee' &&
                     hostEffectiveStatus !== 'expired' && (
@@ -7212,6 +7277,7 @@ export function App() {
                       locale={locale}
                       roomId={hostSession.roomId}
                       token={hostSession.spectatorToken}
+                      onSnapshot={hydratePresence}
                       encryptionMode={hostSession.encryptionMode}
                       roomKey={hostSession.key}
                       pqSession={hostSession.encryptionMode === 'pq_e2ee' ? hostPqSession : null}
@@ -7219,16 +7285,11 @@ export function App() {
                       status={hostEffectiveStatus}
                       wiped={hostSession.wiped}
                       expiresAt={hostSession.expiresAt}
-                      hostConnected={hostSession.hostConnected}
-                      guestConnected={hostSession.guestConnected}
                       messageCount={hostSession.messageCount}
                       maxTurns={hostSession.maxTurns}
                       guideOpen={guideOpen}
-                      showHostPresenceBadges
-                      pqHostBrowserActive={hostSession.encryptionMode === 'pq_e2ee'}
                       isSealed={hostSealed}
                       onSealedChange={setHostSealed}
-                      onWirePacketActivity={handleCurrentHostWireActivity}
                       onStatusUpdate={handleCurrentHostStatusUpdate}
                       onMessagesChange={handleCurrentHostMessagesChange}
                     />
