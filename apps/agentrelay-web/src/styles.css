@@ -2852,6 +2852,44 @@ pre:focus-visible,
   background: var(--ttl-surface);
 }
 
+.patch-dialog {
+  width: min(540px, calc(100% - 32px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ttl-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.patch-dialog::backdrop {
+  background: rgba(17, 17, 19, 0.42);
+  backdrop-filter: blur(6px);
+}
+
+.patch-dialog .feedback-card {
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  overscroll-behavior: contain;
+}
+
+.patch-dialog h3 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.patch-dialog ul {
+  margin: 4px 0 0;
+  padding-inline-start: 18px;
+}
+
+.patch-dialog li + li {
+  margin-top: 4px;
+}
+
 .feedback-header {
   display: flex;
   align-items: center;

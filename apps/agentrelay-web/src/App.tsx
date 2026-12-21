@@ -4386,6 +4386,8 @@ export function App() {
   const guideToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const capsuleMoreBtnRef = useRef<HTMLButtonElement | null>(null);
   const capsuleMenuRef = useRef<HTMLDivElement | null>(null);
+  const patchDialogRef = useRef<HTMLDialogElement>(null);
+  const patchTriggerRef = useRef<HTMLButtonElement>(null);
   const feedbackOpenBtnRef = useRef<HTMLButtonElement | null>(null);
   const feedbackModalHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const hostHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -7640,6 +7642,15 @@ export function App() {
         <footer className="ttl-footer">
           <span>{t.safetyFooter}</span>
           <button
+            ref={patchTriggerRef}
+            type="button"
+            className="feedback-open-btn"
+            aria-haspopup="dialog"
+            onClick={() => patchDialogRef.current?.showModal()}
+          >
+            v0.4.0 · {t.patchTitle}
+          </button>
+          <button
             ref={feedbackOpenBtnRef}
             type="button"
             className="feedback-open-btn"
@@ -7655,6 +7666,48 @@ export function App() {
           </button>
           {!inAnyRoom && (routePathname === '/' || inMcpPage) && <PublicAuditLinks locale={locale} />}
         </footer>
+
+        <dialog
+          ref={patchDialogRef}
+          className="patch-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="patch-title"
+          onClose={() => patchTriggerRef.current?.focus()}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              event.currentTarget.close();
+            }
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) event.currentTarget.close();
+          }}
+        >
+          <div className="feedback-card feedback-card-modal">
+            <div className="feedback-header">
+              <div>
+                <h2 className="feedback-title" id="patch-title">{t.patchTitle}</h2>
+                <div className="feedback-prompt">v0.4.0 · <time>2026-12-21</time></div>
+              </div>
+              <button
+                type="button"
+                className="btn-pill-ghost btn-pill-icon feedback-close-btn"
+                aria-label={t.presence.close}
+                onClick={() => patchDialogRef.current?.close()}
+              >
+                ✕
+              </button>
+            </div>
+            {t.patchGroups.map(({ title, items }) => (
+              <section key={title}>
+                <h3>{title}</h3>
+                <ul>{items.map(item => <li key={item}>{item}</li>)}</ul>
+              </section>
+            ))}
+          </div>
+        </dialog>
 
         {feedbackModalOpen && (
           <div

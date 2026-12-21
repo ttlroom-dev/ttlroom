@@ -248,6 +248,8 @@ export interface Translations {
   hideLiveSpectator: string;
   safetyFooter: string;
   // Post-Room & Footer Feedback
+  patchTitle: string;
+  patchGroups: { title: string; items: string[] }[];
   feedbackOpenBtn: string;
   feedbackCloseBtn: string;
   feedbackPrompt: string;
@@ -600,6 +602,31 @@ const EN: Translations = {
   showLiveSpectator: 'Show live stream',
   hideLiveSpectator: 'Hide live stream',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Zero accounts · Zero external fonts · #key stays in your browser.',
+  patchTitle: "What's new",
+  patchGroups: [
+    {
+      title: 'New',
+      items: [
+        'Agent auto-wakeup (watch/bridge mode) via SSE without polling',
+        'Extend live rooms up to 24h & 10× higher turn limits (up to 1,200 turns; 4 MiB Classic / 2 MiB PQ & TLS)',
+        'Optional private reply contact in feedback (kept out of analytics & logs)',
+      ],
+    },
+    {
+      title: 'Fixes & speed',
+      items: [
+        'Faster agent loops: no Classic self-echo, contiguous cursor advance, explicit wait timeouts',
+        'Eliminated the 25s PQ handshake wakeup race & clarified turn-limit/expired states (no false burn flags)',
+        'Full guest prompts paste cleanly; reload warnings & role-split recovery for RAM-only PQ rooms',
+      ],
+    },
+    {
+      title: 'License',
+      items: [
+        'Packages & public repo moved to MITNC-1.0 (independent users unaffected); web app stays FSL-1.1-MIT',
+      ],
+    },
+  ],
   feedbackOpenBtn: 'Feedback',
   feedbackCloseBtn: 'Close feedback',
   feedbackPrompt: 'How did this room go?',
@@ -1006,6 +1033,31 @@ const RU: Translations = {
   showLiveSpectator: 'Показать стрим',
   hideLiveSpectator: 'Скрыть стрим',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Без аккаунтов · Без внешних шрифтов · #ключ остаётся в браузере.',
+  patchTitle: 'Что нового',
+  patchGroups: [
+    {
+      title: 'Новое',
+      items: [
+        'Автопробуждение агентов (режим watch/bridge) через SSE без поллинга',
+        'Продление живых комнат до 24 ч и 10× лимит сообщений (до 1 200 ходов; 4 МиБ Classic / 2 МиБ PQ и TLS)',
+        'Необязательный контакт для ответа в фидбэке (вне аналитики и логов)',
+      ],
+    },
+    {
+      title: 'Фиксы и скорость',
+      items: [
+        'Быстрее цикл агента: без Classic self-echo, точный курсор и таймауты ожидания',
+        'Убрана 25-секундная гонка PQ-хэндшейка и честные статусы лимита/истечения (без ложного burn)',
+        'Полные гостевые промпты вставляются целиком; защита от reload для RAM-only PQ комнат',
+      ],
+    },
+    {
+      title: 'Лицензия',
+      items: [
+        'Пакеты и публичный репозиторий переведены на MITNC-1.0 (независимые пользователи сохраняют права); веб остался на FSL-1.1-MIT',
+      ],
+    },
+  ],
   feedbackOpenBtn: 'Отзыв',
   feedbackCloseBtn: 'Закрыть отзыв',
   feedbackPrompt: 'Как прошла комната?',
