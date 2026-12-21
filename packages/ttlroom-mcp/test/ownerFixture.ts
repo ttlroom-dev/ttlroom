@@ -33,7 +33,17 @@ export function fixture(origin = 'http://127.0.0.1:1') {
     });
     children.add(child);
     child.once('close', () => children.delete(child));
-    if (token) (child.stdio[3] as NodeJS.WritableStream).end(token);
+    if (token) {
+      const capability = child.stdio[3] as NodeJS.WritableStream;
+      // The CLI rejects at byte 33. Closing with unread surplus can reset
+      // the writer on Linux. The test still requires IPC_AUTH_FAILED.
+      if (process.platform === 'linux' && token.length > 33) {
+        capability.once('error', (err: NodeJS.ErrnoException) => {
+          if (err.code !== 'ECONNRESET') throw err;
+        });
+      }
+      capability.end(token);
+    }
     return child;
   }
 
