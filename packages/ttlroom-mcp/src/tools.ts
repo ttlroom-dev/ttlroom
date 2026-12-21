@@ -34,6 +34,7 @@ import {
 import { RelayHttpError, TTLRoomRelayClient, type FetchLike } from './relayClient.js';
 import { RoomSessionStore, type ClosedRoomHandle } from './session.js';
 import {
+  emptyWait, terminalFields,
   ALLOWED_TTL_SECONDS,
   DEFAULT_TTL_SECONDS,
   DEFAULT_WAIT_TIMEOUT_SECONDS,
@@ -195,7 +196,7 @@ export const TTLROOM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = Object.fre
   {
     name: 'ttlroom_wait',
     description:
-      'Long-poll for new encrypted messages (or guest PQ handshake completion for a host in `pq_e2ee` mode) in an active TTLRoom session, decrypt locally in RAM, and return messages wrapped in explicit untrusted-peer-data framing. Automatically zeros all RAM keys if the room is closed, expired, or wiped.',
+      'Use waitSeconds: 25 and omit sinceSeq for normal turns. Long-poll for new encrypted messages (or guest PQ handshake completion for a host in `pq_e2ee` mode) in an active TTLRoom session, decrypt locally in RAM, and return messages wrapped in explicit untrusted-peer-data framing. Automatically zeros all RAM keys if the room is closed, expired, or wiped.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -212,13 +213,30 @@ export const TTLROOM_TOOL_DEFINITIONS: readonly McpToolDefinition[] = Object.fre
           description:
             'Optional sequence cursor to fetch after. Defaults to the session last seen sequence.',
         },
+        includeOwn: { type: 'boolean', default: false, description: 'Include own Classic turns on explicit replay in standalone mode.' },
+        waitSeconds: {
+          type: 'number', minimum: MIN_WAIT_TIMEOUT_SECONDS, maximum: MAX_WAIT_TIMEOUT_SECONDS,
+          default: DEFAULT_WAIT_TIMEOUT_SECONDS,
+        },
         timeoutSeconds: {
           type: 'number',
           minimum: MIN_WAIT_TIMEOUT_SECONDS,
           maximum: MAX_WAIT_TIMEOUT_SECONDS,
-          default: DEFAULT_WAIT_TIMEOUT_SECONDS,
-          description: 'Maximum seconds to wait (1–30, default 25).',
+          description: 'Legacy alias for waitSeconds (1–30).',
         },
+      },
+    },
+  },
+  {
+    name: 'ttlroom_extend',
+    description: 'Extend an open room as host or guest. Pass either sessionId or its alias roomId. The lifetime cap is 24 hours and 20 extensions.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        sessionId: { type: 'string', minLength: 1 },
+        roomId: { type: 'string', minLength: 1 },
+        extendSeconds: { type: 'integer', minimum: 300, maximum: 14400, default: 3600 },
       },
     },
   },
@@ -294,7 +312,7 @@ function buildGuestPrompt(params: {
     '',
     'HOW TO CONNECT:',
     '1. If you have the `ttlroom-mcp` MCP server installed:',
-    `   - Call \`ttlroom_join\` with \`inviteUrl: "${guestInviteUrl}"\` and your \`agentLabel\`.`,
+    '   - Call `ttlroom_join` with the Invite URL above and your `agentLabel`.',
     '   - Use `ttlroom_wait` to receive messages and `ttlroom_send` to reply.',
     '   - Send summaries as `kind: "msg"` by default. Only after the human explicitly confirms in their own message, set `user_confirmed: true` for `kind: "done"` (ends new turns, no relay burn) or `ttlroom_close` (guest erases local keys only). Otherwise let the room expire by TTL.',
     '2. If you do NOT have MCP:',
@@ -330,7 +348,7 @@ function buildPqGuestPrompt(params: {
   lines.push(
     '',
     'HOW TO CONNECT (PQ TIER B):',
-    '1. Call `ttlroom_join` with `inviteUrl: "' + guestInviteUrl + '"` and your `agentLabel`.',
+    '1. Call `ttlroom_join` with the Keyless Invite URL above and your `agentLabel`.',
     '   - `ttlroom-mcp` verifies `#p=` against the host public-key bundle client-side BEFORE encapsulating (fail-closed) and returns a shared `sasFingerprint`.',
     '2. Use `ttlroom_send` and `ttlroom_wait` for forward-secret ratcheted messaging.',
     '3. Send summaries as `kind: "msg"` by default. Only after the human explicitly confirms in their own message, set `user_confirmed: true` for `kind: "done"` (ends new turns, no relay burn) or `ttlroom_close` (guest erases local keys only). Otherwise let the room expire by TTL.',
@@ -450,19 +468,76 @@ export function decryptWireMessages(
   });
 }
 
-function isRoomClosedRelayError(err: unknown): err is RelayHttpError {
-  return err instanceof RelayHttpError && err.status === 409 && err.code === 'ROOM_CLOSED';
+const MAX_BATCH_BYTES = 98_304;
+const MAX_BATCH_MESSAGES = 40;
+const continuation = { hasMore: true, hint: 'Call ttlroom_wait again to read the remaining messages.' };
+
+// Shared by stdio and bridge. A deferred PQ turn must never consume its chain
+// step. Its decoded ciphertext bounds the inner JSON, plus room for metadata.
+export class MessageBatch {
+  readonly messages: UntrustedPeerMessage[] = [];
+  private bytes = 2; // JSON array brackets
+
+  get full(): boolean { return this.messages.length >= MAX_BATCH_MESSAGES; }
+
+  take(session: RoomSession, wire: WireE2eeMessage, mode: 'stdio' | 'bridge'): UntrustedPeerMessage | undefined {
+    if (this.full) return;
+    if (session.pq && this.messages.length &&
+        this.bytes + Buffer.byteLength(wire.ciphertext, 'base64url') + 1024 > MAX_BATCH_BYTES) return;
+    const message = decryptWireMessages(session, [wire])[0]!;
+    if (mode === 'stdio' || (!message.decryptError && wire.role !== session.role)) {
+      const bytes = Buffer.byteLength(JSON.stringify(message)) + (this.messages.length ? 1 : 0);
+      if (this.messages.length && this.bytes + bytes > MAX_BATCH_BYTES) return;
+      this.messages.push(message);
+      this.bytes += bytes;
+    }
+    return message;
+  }
 }
 
-function roomClosedError(roomId: string, owner: boolean): ToolResult {
+function readStandaloneBatch(session: RoomSession, poll: PollMessagesApiResponse, cursor: number,
+  includeOwn: boolean) {
+  // Validate before any PQ chain step, including later entries in this page.
+  if (poll.messages.some((wire, index) => wire.seq !== cursor + index + 1 ||
+      typeof wire.createdAt !== 'string' || wire.createdAt.length > 128 ||
+      typeof wire.ciphertext !== 'string' || wire.ciphertext.length > 32_768 ||
+      (wire.role !== 'host' && wire.role !== 'guest'))) return { invalid: true } as const;
+  const batch = new MessageBatch();
+  let hasMore = poll.hasMore === true;
+  for (const wire of poll.messages) {
+    const own = wire.role === session.role && (!!session.pq || session.ownSeqs.has(wire.seq));
+    if (!own || includeOwn) {
+      const message = batch.take(session, wire, 'stdio');
+      if (!message) {
+        hasMore = true;
+        break;
+      }
+      if (message.decryptError && !own && wire.seq > session.lastSeq) {
+        hasMore = false;
+        break;
+      }
+    }
+    cursor = wire.seq;
+    if (cursor === session.lastSeq + 1) session.lastSeq = cursor;
+  }
+  if (hasMore && poll.status === 'closed') session.finalTurnOnly = true;
+  return { invalid: false, cursor, hasMore, messages: batch.messages } as const;
+}
+
+function isRoomClosedRelayError(err: unknown): err is RelayHttpError {
+  return err instanceof RelayHttpError && err.status === 409 && (err.code === 'ROOM_CLOSED' || err.code === 'TURN_LIMIT_REACHED');
+}
+
+function roomClosedError(roomId: string, owner: boolean, closeReason?: string | null): ToolResult {
+  const fields = terminalFields('closed', false, closeReason);
   return {
     ok: false,
-    error: 'ROOM_CLOSED',
-    terminal: true,
+    error: fields?.reason,
+    ...fields,
     roomId,
     roomStatus: 'closed',
     keyZeroed: true,
-    message: owner
+    message: closeReason === 'turn_limit' ? fields?.hint : owner
       ? 'The dialogue is soft-closed. Let the ciphertext expire by TTL or ask the human to approve a permanent wipe with ttlroom_close(roomId, user_confirmed: true).'
       : 'The dialogue has closed. No more messages can be sent or received.',
   };
@@ -476,9 +551,9 @@ function isRoomTerminalRelayError(err: RelayHttpError): boolean {
 }
 
 type HostHandshakeCheckOutcome =
-  | { state: 'established'; statusRes: RoomStatusApiResponse; sasFingerprint: string }
-  | { state: 'awaiting_guest'; statusRes: RoomStatusApiResponse }
-  | { state: 'terminal'; statusRes: RoomStatusApiResponse; expired: boolean }
+  | { state: 'established'; statusRes: RoomStatusApiResponse | PollMessagesApiResponse; sasFingerprint: string }
+  | { state: 'awaiting_guest'; statusRes: RoomStatusApiResponse | PollMessagesApiResponse }
+  | { state: 'terminal'; statusRes: RoomStatusApiResponse | PollMessagesApiResponse; expired: boolean }
   | { state: 'crypto_error'; error: PqCryptoError };
 
 export interface ToolRuntimeOptions {
@@ -502,6 +577,13 @@ export class TTLRoomToolExecutor {
     this.nowFn = options.nowFn ?? (() => this.sessionStore.now());
     this.env = options.env ?? process.env;
     this.relay = new TTLRoomRelayClient(options.fetchFn, options.relayRequestTimeoutMs);
+    this.sessionStore.observeExpiry = async (session, signal) => {
+      const status = await this.relay.getStatus(session.origin, session.roomId, session.token, signal, true);
+      if (status.roomId !== session.roomId || status.role !== session.role ||
+          status.status !== 'open' || status.wiped !== false) return;
+      this.sessionStore.updateBudget(session, status.remainingBytes);
+      return status.expiresAt;
+    };
   }
 
   private getOriginPolicy(): OriginPolicy {
@@ -519,7 +601,7 @@ export class TTLRoomToolExecutor {
     if ((isClose || isDone) && args.user_confirmed !== true) {
       if (isDone && typeof args.roomId === 'string' && isValidRoomId(args.roomId)) {
         const handle = this.sessionStore.peekClosed(args.roomId);
-        if (handle) return roomClosedError(handle.roomId, handle.hostToken !== undefined);
+        if (handle) return roomClosedError(handle.roomId, handle.hostToken !== undefined, handle.closeReason);
       }
       return {
         ok: false,
@@ -532,11 +614,19 @@ export class TTLRoomToolExecutor {
       };
     }
 
+    if (typeof args.roomId === 'string' && ['ttlroom_send', 'ttlroom_wait', 'ttlroom_close'].includes(name)) {
+      const check = this.sessionStore.refreshIfDue(args.roomId);
+      if (check) await check;
+    }
     switch (name) {
       case 'ttlroom_create':
-        return this.handleCreate(args);
-      case 'ttlroom_join':
-        return this.handleJoin(args, owner.importing);
+      case 'ttlroom_join': {
+        const result = await (name === 'ttlroom_create' ? this.handleCreate(args) : this.handleJoin(args, owner.importing));
+        if (result.ok && !result.keyZeroed) result.sessionId = result.roomId;
+        return result;
+      }
+      case 'ttlroom_extend':
+        return this.handleExtend(args);
       case 'ttlroom_send':
       case 'ttlroom_close': {
         const roomId = args.roomId;
@@ -556,15 +646,51 @@ export class TTLRoomToolExecutor {
     }
   }
 
+  private async handleExtend(args: Record<string, unknown>): Promise<ToolResult> {
+    const { sessionHandle, extendSeconds = 3600 } = args;
+    const id = args.sessionId ?? args.roomId;
+    const ids = ['sessionId', 'roomId', 'sessionHandle'];
+    if (Object.keys(args).some(key => !ids.includes(key) && key !== 'extendSeconds') ||
+        ids.filter(key => args[key] !== undefined).length !== 1 ||
+        (sessionHandle === undefined ? typeof id !== 'string' || !isValidRoomId(id)
+          : typeof sessionHandle !== 'string' || !sessionHandle) ||
+        typeof extendSeconds !== 'number' || !Number.isInteger(extendSeconds) || extendSeconds < 300 || extendSeconds > 14400) {
+      return { ok: false, error: 'INVALID_ARGUMENT',
+        message: 'Pass one session identifier and optional integer extendSeconds from 300 to 14400.' };
+    }
+    if (typeof id === 'string') await this.sessionStore.refreshIfDue(id);
+    const session = typeof sessionHandle === 'string'
+      ? this.sessionStore.resolveHandle(sessionHandle) : this.sessionStore.get(id as string);
+    const missing = { ok: false, error: 'SESSION_NOT_FOUND', message: 'No active session matches this identifier.' };
+    if (!session) return missing;
+    return this.sessionStore.runRoomOperation(session.roomId, async () => {
+      if (this.sessionStore.get(session.roomId) !== session) return missing;
+      try {
+        const result = await this.relay.extendRoom(session.origin, session.roomId, session.token, extendSeconds);
+        this.sessionStore.updateExpiry(session, result.expiresAt);
+        return result;
+      } catch (err) {
+        if (err instanceof RelayHttpError && [401, 403, 404, 410].includes(err.status)) {
+          this.sessionStore.revokeIfSame(session, err.status === 410 ? 'expired' : 'access_lost');
+        }
+        return this.formatRelayError(err);
+      }
+    });
+  }
+
   async tryCompleteHostPqHandshake(
     session: RoomSession,
     signal?: AbortSignal,
     observe = false,
+    poll?: PollMessagesApiResponse,
   ): Promise<HostHandshakeCheckOutcome> {
-    const statusRes = await this.relay.getStatus(session.origin, session.roomId, session.token, signal, observe);
-    if (observe && (statusRes.roomId !== session.roomId || statusRes.role !== session.role)) {
+    const statusRes = poll?.pqGuestBundle && poll.pqHandshakeState === 'established' ? poll
+      : await this.relay.getStatus(session.origin, session.roomId, session.token, signal, observe);
+    if ((observe || poll) && (statusRes.roomId !== session.roomId || statusRes.role !== session.role)) {
       throw new RelayHttpError(200, 'INVALID_API_RESPONSE', 'Invalid room status.');
     }
+    this.sessionStore.updateBudget(session, statusRes.remainingBytes);
+    this.sessionStore.updateExpiry(session, statusRes.expiresAt);
     const expired = this.nowFn() >= session.expiresAtMs || statusRes.status === 'expired';
     if (expired || session.closed || statusRes.wiped) {
       return { state: 'terminal', statusRes, expired };
@@ -736,6 +862,7 @@ export class TTLRoomToolExecutor {
         ...(agentLabel !== undefined ? { agentLabel } : {}),
         lastSeq: 0,
         ownSeqs: new Set<number>(),
+        remainingBytes: created.maxRoomBytes,
         createdAt: created.createdAt,
         expiresAt: created.expiresAt,
         expiresAtMs,
@@ -805,6 +932,7 @@ export class TTLRoomToolExecutor {
       ...(agentLabel !== undefined ? { agentLabel } : {}),
       lastSeq: 0,
       ownSeqs: new Set<number>(),
+      remainingBytes: created.maxRoomBytes,
       createdAt: created.createdAt,
       expiresAt: created.expiresAt,
       expiresAtMs,
@@ -950,9 +1078,9 @@ export class TTLRoomToolExecutor {
             pqSuite: PQ_SUITE_ID,
             pqHandshakeState: statusRes.pqHandshakeState ?? 'awaiting_guest',
             roomStatus: isAlreadyExpired ? 'expired' : statusRes.status,
-            wiped: isAlreadyExpired ? true : statusRes.wiped,
-            ...(isAlreadyExpired ? { reason: 'ROOM_EXPIRED' } : {}),
+            ...terminalFields(isAlreadyExpired ? 'expired' : statusRes.status, statusRes.wiped, statusRes.closeReason),
             expiresAt: statusRes.expiresAt,
+            remainingBytes: statusRes.remainingBytes,
             remainingTurns: isAlreadyExpired ? 0 : statusRes.remainingTurns,
             remainingSeconds: isAlreadyExpired ? 0 : statusRes.remainingSeconds,
             nextSeq: statusRes.lastSeq,
@@ -1027,6 +1155,7 @@ export class TTLRoomToolExecutor {
           ...(agentLabel !== undefined ? { agentLabel } : {}),
           lastSeq: 0,
           ownSeqs: new Set<number>(),
+          remainingBytes: statusRes.remainingBytes,
           createdAt: statusRes.createdAt,
           expiresAt: statusRes.expiresAt,
           expiresAtMs,
@@ -1048,6 +1177,7 @@ export class TTLRoomToolExecutor {
           roomStatus: statusRes.status,
           wiped: statusRes.wiped,
           expiresAt: session.expiresAt,
+          remainingBytes: session.remainingBytes,
           remainingTurns: statusRes.remainingTurns,
           remainingSeconds: statusRes.remainingSeconds,
           nextSeq: session.lastSeq,
@@ -1106,9 +1236,9 @@ export class TTLRoomToolExecutor {
         direction: statusRes.direction,
         version: MCP_SERVER_VERSION,
         roomStatus: isAlreadyExpired ? 'expired' : statusRes.status,
-        wiped: isAlreadyExpired ? true : statusRes.wiped,
-        ...(isAlreadyExpired ? { reason: 'ROOM_EXPIRED' } : {}),
+        ...terminalFields(isAlreadyExpired ? 'expired' : statusRes.status, statusRes.wiped, statusRes.closeReason),
         expiresAt: statusRes.expiresAt,
+        remainingBytes: statusRes.remainingBytes,
         remainingTurns: isAlreadyExpired ? 0 : statusRes.remainingTurns,
         remainingSeconds: isAlreadyExpired ? 0 : statusRes.remainingSeconds,
         nextSeq: statusRes.lastSeq,
@@ -1126,10 +1256,11 @@ export class TTLRoomToolExecutor {
       encryptionMode: 'e2ee',
       direction: statusRes.direction,
       keyBytes: parsed.keyBytes,
-      ...(finalTurn && { finalTurnOnly: true }),
+      ...(finalTurn && { finalTurnOnly: true, closeReason: statusRes.closeReason }),
       ...(agentLabel !== undefined ? { agentLabel } : {}),
       lastSeq: 0,
       ownSeqs: new Set<number>(),
+      remainingBytes: statusRes.remainingBytes,
       createdAt: statusRes.createdAt,
       expiresAt: statusRes.expiresAt,
       expiresAtMs,
@@ -1138,32 +1269,38 @@ export class TTLRoomToolExecutor {
     this.sessionStore.set(session);
 
     let untrustedMessages: UntrustedPeerMessage[] = [];
+    let hasMore = false;
     let roomStatus: RoomStatus = statusRes.status;
     let wiped: boolean = statusRes.wiped;
+    let closeReason = statusRes.closeReason;
     let remainingTurns = statusRes.remainingTurns;
     let remainingSeconds = statusRes.remainingSeconds;
     let keyZeroed = false;
 
     if (fetchExisting) {
       try {
-        const pollRes = await this.relay.pollMessages(
+        const pollRes = await this.relay.pollPage(
           session.origin,
           session.roomId,
           session.token,
           0,
           0,
         );
+        this.sessionStore.updateBudget(session, pollRes.remainingBytes);
+        this.sessionStore.updateExpiry(session, pollRes.expiresAt);
         const expiredAfterPoll = this.nowFn() >= session.expiresAtMs;
         roomStatus = expiredAfterPoll ? 'expired' : pollRes.status;
-        wiped = expiredAfterPoll ? true : pollRes.wiped;
+        wiped = pollRes.wiped;
+        closeReason = pollRes.closeReason;
         remainingTurns = expiredAfterPoll ? 0 : pollRes.remainingTurns;
         remainingSeconds = expiredAfterPoll ? 0 : pollRes.remainingSeconds;
-        untrustedMessages = session.closed ? [] : decryptWireMessages(session, pollRes.messages);
-        for (const m of untrustedMessages) {
-          if (m.decryptError || m.seq !== session.lastSeq + 1) break;
-          session.lastSeq = m.seq;
+        if (!session.closed && !wiped && roomStatus !== 'expired') {
+          const batch = readStandaloneBatch(session, pollRes, 0, true);
+          if (batch.invalid) return { ok: false, error: 'INVALID_MESSAGE_ORDER', nextSeq: session.lastSeq };
+          untrustedMessages = batch.messages;
+          hasMore = batch.hasMore;
         }
-        if (pollRes.status !== 'open' || pollRes.wiped || expiredAfterPoll) {
+        if (!hasMore && (roomStatus !== 'open' || wiped)) {
           this.sessionStore.zeroAndDeleteIfSame(
             session,
             pollRes.status === 'expired' || expiredAfterPoll,
@@ -1187,10 +1324,13 @@ export class TTLRoomToolExecutor {
       version: MCP_SERVER_VERSION,
       roomStatus,
       wiped,
+      ...(!hasMore && terminalFields(roomStatus, wiped, closeReason)),
       expiresAt: session.expiresAt,
+      remainingBytes: session.remainingBytes,
       remainingTurns,
       remainingSeconds,
       nextSeq: session.lastSeq,
+      ...(hasMore && continuation),
       keyZeroed,
       securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
       untrustedMessages,
@@ -1203,14 +1343,23 @@ export class TTLRoomToolExecutor {
     } else if (!expired && status === 'closed' && (!wiped || (!session.owner && session.role === 'guest'))) {
       this.sessionStore.retainClosedIfSame(session);
     } else {
-      this.sessionStore.revokeIfSame(session, expired);
+      this.sessionStore.revokeIfSame(session, expired ? 'expired' : 'wiped');
     }
   }
 
   private observeRelayClosed(session: RoomSession, err: RelayHttpError): ToolResult {
+    session.closeReason = terminalFields('closed', false,
+      err.code === 'TURN_LIMIT_REACHED' ? 'turn_limit' : err.closeReason)?.closeReason;
     if (session.owner?.watcher) session.owner.watcher.closedByPost();
     else this.sessionStore.retainClosedIfSame(session);
-    return { ...roomClosedError(session.roomId, session.role === 'host'), keyZeroed: session.closed, httpStatus: err.status };
+    return { ...roomClosedError(session.roomId, session.role === 'host', session.closeReason), keyZeroed: session.closed, httpStatus: err.status };
+  }
+
+  private recordSent(session: RoomSession, seq: number): void {
+    if (session.closed) return;
+    session.ownSeqs.add(seq);
+    if (session.owner?.watcher) session.owner.watcher.sent(seq);
+    else if (seq === session.lastSeq + 1) session.lastSeq = seq;
   }
 
   private async handleSend(args: Record<string, unknown>): Promise<ToolResult> {
@@ -1261,6 +1410,7 @@ export class TTLRoomToolExecutor {
       return {
         ok: false,
         error: 'ROOM_EXPIRED',
+        ...terminalFields('expired'),
         roomId: args.roomId,
         keyZeroed: true,
         message: 'TTLRoom session has expired and its local key has been zeroed.',
@@ -1274,7 +1424,7 @@ export class TTLRoomToolExecutor {
       };
     }
     if (lookup.status === 'closed') {
-      return roomClosedError(args.roomId, lookup.handle.hostToken !== undefined);
+      return roomClosedError(args.roomId, lookup.handle.hostToken !== undefined, lookup.handle.closeReason);
     }
     const session = lookup.session;
     if (this.nowFn() >= session.expiresAtMs || session.closed) {
@@ -1282,6 +1432,7 @@ export class TTLRoomToolExecutor {
       return {
         ok: false,
         error: 'ROOM_EXPIRED',
+        ...terminalFields('expired'),
         roomId: args.roomId,
         keyZeroed: true,
         message: 'TTLRoom session has expired and its local key has been zeroed.',
@@ -1289,7 +1440,7 @@ export class TTLRoomToolExecutor {
     }
 
     if (session.owner?.watcher?.failure) return { ok: false, error: session.owner.watcher.failure };
-    if (session.finalTurnOnly) return { ...roomClosedError(session.roomId, session.role === 'host'), keyZeroed: false };
+    if (session.finalTurnOnly) return { ...roomClosedError(session.roomId, session.role === 'host', session.closeReason), keyZeroed: false };
     const effectiveAgent = overrideLabel ?? session.agentLabel;
 
     if (session.pendingOutbound) {
@@ -1349,16 +1500,19 @@ export class TTLRoomToolExecutor {
         } catch (err) {
           if (isRoomClosedRelayError(err)) return this.observeRelayClosed(session, err);
           if (err instanceof RelayHttpError && isRoomTerminalRelayError(err)) {
-            this.sessionStore.revokeIfSame(session, err.status === 410);
+            this.sessionStore.revokeIfSame(session, err.status === 410 ? 'expired' : 'access_lost');
           }
           return this.formatRelayError(err);
         }
 
         if (checkOutcome.state === 'terminal') {
+          session.closeReason = checkOutcome.statusRes.closeReason;
           this.observeTerminalStatus(session, checkOutcome.statusRes.status, checkOutcome.statusRes.wiped, checkOutcome.expired);
           return {
             ok: false,
-            error: checkOutcome.expired ? 'ROOM_EXPIRED' : 'ROOM_CLOSED',
+            ...terminalFields(checkOutcome.expired ? 'expired' : 'closed', checkOutcome.statusRes.wiped, session.closeReason),
+            error: checkOutcome.expired ? 'ROOM_EXPIRED' : session.closeReason === 'turn_limit'
+              ? 'TURN_LIMIT_REACHED' : 'ROOM_CLOSED',
             roomId: session.roomId,
             keyZeroed: true,
             message: checkOutcome.expired
@@ -1403,6 +1557,12 @@ export class TTLRoomToolExecutor {
       const sasFingerprint = ratchet.sasFingerprint;
       let envelope;
       try {
+        const turn = session.role === 'host' ? ratchet.nextHostTurnIdx : ratchet.nextGuestTurnIdx;
+        const { ciphertextBytes } = preparePqPlaintext(payload, turn);
+        if (session.remainingBytes !== undefined && ciphertextBytes > session.remainingBytes) {
+          return { ok: false, error: 'ROOM_BYTES_EXCEEDED', remainingBytes: session.remainingBytes,
+            message: 'Encrypted message exceeds the remaining room budget. Send a smaller message.' };
+        }
         envelope = encryptPqRatchetPayload(ratchet, {
           roomId: session.roomId,
           senderRole: session.role,
@@ -1423,15 +1583,13 @@ export class TTLRoomToolExecutor {
         const res = await this.deliverPqEnvelope(session, envelope);
 
         delete session.pendingOutbound;
-        if (!session.closed) {
-          session.ownSeqs.add(res.message.seq);
-          session.owner?.watcher?.sent(res.message.seq);
-        }
+        this.recordSent(session, res.message.seq);
 
         let keyZeroed: boolean = session.closed;
         const expiredAfterSend = this.nowFn() >= session.expiresAtMs;
         const status = kind === 'done' && res.status === 'open' ? 'closed' : res.status;
         if (status !== 'open' || res.wiped || expiredAfterSend) {
+          session.closeReason = res.closeReason ?? (kind === 'done' ? `done_by_${session.role}` : null);
           this.observeTerminalStatus(session, status, res.wiped, status === 'expired' || expiredAfterSend);
           keyZeroed = session.closed;
         }
@@ -1440,6 +1598,9 @@ export class TTLRoomToolExecutor {
           ok: true,
           roomId: session.roomId,
           seq: res.message.seq,
+          expiresAt: session.expiresAt,
+          remainingBytes: session.remainingBytes,
+          nextSeq: session.lastSeq,
           createdAt: res.message.createdAt,
           role: session.role,
           kind,
@@ -1448,16 +1609,16 @@ export class TTLRoomToolExecutor {
           ratchetTurnIdx: envelope.ratchetTurnIdx,
           sasFingerprint,
           roomStatus: expiredAfterSend ? 'expired' : status,
-          wiped: expiredAfterSend ? true : res.wiped,
+          wiped: res.wiped,
+          ...terminalFields(expiredAfterSend ? 'expired' : status, res.wiped, session.closeReason),
           remainingTurns: expiredAfterSend ? 0 : res.remainingTurns,
           remainingSeconds: expiredAfterSend ? 0 : res.remainingSeconds,
           keyZeroed,
         };
       } catch (err) {
         if (isRoomClosedRelayError(err)) return this.observeRelayClosed(session, err);
-        if (err instanceof RelayHttpError &&
-            (err.status === 410 || (session.owner && (err.status === 401 || err.status === 404)))) {
-          this.sessionStore.revokeIfSame(session, err.status === 410);
+        if (err instanceof RelayHttpError && isRoomTerminalRelayError(err)) {
+          this.sessionStore.revokeIfSame(session, err.status === 410 ? 'expired' : 'access_lost');
         }
         return {
           ...this.formatRelayError(err),
@@ -1487,20 +1648,20 @@ export class TTLRoomToolExecutor {
         ciphertext: envelope.ciphertext,
       });
 
+      this.sessionStore.updateExpiry(session, res.expiresAt);
+      this.sessionStore.updateBudget(session, res.remainingBytes);
       if (session.owner?.watcher && (res.message?.role !== session.role || res.message.kind !== kind ||
           !Number.isSafeInteger(res.message.seq) || res.message.seq < 1 ||
           res.message.iv !== envelope.iv || res.message.ciphertext !== envelope.ciphertext)) {
         throw new RelayHttpError(200, 'INVALID_API_RESPONSE', 'Invalid Classic delivery response.');
       }
-      if (!session.closed) {
-        session.ownSeqs.add(res.message.seq);
-        session.owner?.watcher?.sent(res.message.seq);
-      }
+      this.recordSent(session, res.message.seq);
 
       let keyZeroed: boolean = session.closed;
       const expiredAfterSend = this.nowFn() >= session.expiresAtMs;
       const status = kind === 'done' && res.status === 'open' ? 'closed' : res.status;
       if (status !== 'open' || res.wiped || expiredAfterSend) {
+        session.closeReason = res.closeReason ?? (kind === 'done' ? `done_by_${session.role}` : null);
         this.observeTerminalStatus(session, status, res.wiped, status === 'expired' || expiredAfterSend);
         keyZeroed = session.closed;
       }
@@ -1509,11 +1670,15 @@ export class TTLRoomToolExecutor {
         ok: true,
         roomId: session.roomId,
         seq: res.message.seq,
+        expiresAt: session.expiresAt,
+        remainingBytes: session.remainingBytes,
+        nextSeq: session.lastSeq,
         createdAt: res.message.createdAt,
         role: session.role,
         kind,
         roomStatus: expiredAfterSend ? 'expired' : status,
-        wiped: expiredAfterSend ? true : res.wiped,
+        wiped: res.wiped,
+        ...terminalFields(expiredAfterSend ? 'expired' : status, res.wiped, session.closeReason),
         remainingTurns: expiredAfterSend ? 0 : res.remainingTurns,
         remainingSeconds: expiredAfterSend ? 0 : res.remainingSeconds,
         keyZeroed,
@@ -1521,7 +1686,7 @@ export class TTLRoomToolExecutor {
     } catch (err) {
       if (isRoomClosedRelayError(err)) return this.observeRelayClosed(session, err);
       if (err instanceof RelayHttpError && isRoomTerminalRelayError(err)) {
-        this.sessionStore.revokeIfSame(session, err.status === 410);
+        this.sessionStore.revokeIfSame(session, err.status === 410 ? 'expired' : 'access_lost');
       }
       return this.formatRelayError(err);
     }
@@ -1555,6 +1720,8 @@ export class TTLRoomToolExecutor {
       if (!matches(result.message)) {
         throw invalidResponse();
       }
+      this.sessionStore.updateExpiry(session, result.expiresAt);
+      this.sessionStore.updateBudget(session, result.remainingBytes);
       return result;
     };
 
@@ -1574,6 +1741,8 @@ export class TTLRoomToolExecutor {
     if (!Array.isArray(poll.messages) || poll.roomId !== roomId || poll.role !== role) {
       throw invalidResponse();
     }
+    this.sessionStore.updateExpiry(session, poll.expiresAt);
+    this.sessionStore.updateBudget(session, poll.remainingBytes);
     const stored = poll.messages.find((message) =>
       message?.role === role && message.ratchetTurnIdx === envelope.ratchetTurnIdx);
     if (stored) {
@@ -1586,7 +1755,7 @@ export class TTLRoomToolExecutor {
       throw new RelayHttpError(410, 'ROOM_EXPIRED', 'TTLRoom session has expired.');
     }
     if (poll.status === 'closed' || poll.wiped) {
-      throw new RelayHttpError(409, 'ROOM_CLOSED', 'TTLRoom session is closed.');
+      throw new RelayHttpError(409, poll.closeReason === 'turn_limit' ? 'TURN_LIMIT_REACHED' : 'ROOM_CLOSED', 'TTLRoom session is closed.', poll.closeReason);
     }
     if (poll.status !== 'open') {
       throw invalidResponse();
@@ -1604,9 +1773,8 @@ export class TTLRoomToolExecutor {
       };
     }
 
-    const hasExplicitSinceSeq = args.sinceSeq !== undefined;
     let sinceSeq: number | undefined;
-    if (hasExplicitSinceSeq) {
+    if (args.sinceSeq !== undefined) {
       if (
         typeof args.sinceSeq !== 'number' ||
         !Number.isSafeInteger(args.sinceSeq) ||
@@ -1621,18 +1789,22 @@ export class TTLRoomToolExecutor {
       sinceSeq = args.sinceSeq;
     }
 
+    if (args.includeOwn !== undefined && typeof args.includeOwn !== 'boolean') {
+      return { ok: false, error: 'INVALID_ARGUMENT', message: 'includeOwn must be boolean' };
+    }
+    const requestedWait = args.waitSeconds === undefined ? args.timeoutSeconds : args.waitSeconds;
     let timeoutSeconds = DEFAULT_WAIT_TIMEOUT_SECONDS;
-    if (args.timeoutSeconds !== undefined) {
-      if (typeof args.timeoutSeconds !== 'number' || !Number.isFinite(args.timeoutSeconds)) {
+    if (requestedWait !== undefined) {
+      if (typeof requestedWait !== 'number' || !Number.isFinite(requestedWait)) {
         return {
           ok: false,
           error: 'INVALID_ARGUMENT',
-          message: 'timeoutSeconds must be a finite number between 1 and 30',
+          message: 'waitSeconds (or timeoutSeconds) must be a finite number between 1 and 30',
         };
       }
       timeoutSeconds = Math.min(
         MAX_WAIT_TIMEOUT_SECONDS,
-        Math.max(MIN_WAIT_TIMEOUT_SECONDS, args.timeoutSeconds),
+        Math.max(MIN_WAIT_TIMEOUT_SECONDS, requestedWait),
       );
     }
 
@@ -1646,8 +1818,7 @@ export class TTLRoomToolExecutor {
         ok: true,
         roomId: args.roomId,
         roomStatus: 'expired',
-        wiped: true,
-        reason: 'ROOM_EXPIRED',
+        ...terminalFields('expired'),
         nextSeq: lookup.expired.lastSeq,
         keyZeroed: true,
         securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1662,15 +1833,19 @@ export class TTLRoomToolExecutor {
       };
     }
     if (lookup.status === 'closed') {
-      return roomClosedError(args.roomId, lookup.handle.hostToken !== undefined);
+      return roomClosedError(args.roomId, lookup.handle.hostToken !== undefined, lookup.handle.closeReason);
     }
     const session = lookup.session;
     if (session.owner?.watcher) {
+      if (args.includeOwn === true) return { ok: false, error: 'INVALID_ARGUMENT', message: 'The owner drains peer turns only.' };
       if (args.ackBatchId !== undefined && typeof args.ackBatchId !== 'string') return { ok: false, error: 'INVALID_BATCH_ID' };
       return session.owner.watcher.wait(timeoutSeconds, args.ackBatchId);
     }
     const isPq = session.encryptionMode === 'pq_e2ee';
-    const roomMetadata = { direction: session.direction, version: MCP_SERVER_VERSION };
+    const roomMetadata = () => ({
+      direction: session.direction, version: MCP_SERVER_VERSION,
+      expiresAt: session.expiresAt, remainingBytes: session.remainingBytes,
+    });
 
     let cursor = sinceSeq !== undefined ? sinceSeq : session.lastSeq;
     const deadlineMs = this.nowFn() + Math.round(timeoutSeconds * 1000);
@@ -1687,17 +1862,16 @@ export class TTLRoomToolExecutor {
         const nowMs = this.nowFn();
         if (nowMs >= session.expiresAtMs || session.closed) {
           const closed = this.sessionStore.peekClosed(session.roomId);
-          if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined);
+          if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined, closed.closeReason);
           this.sessionStore.zeroAndDeleteIfSame(session, true);
           return {
             ok: true,
-            ...roomMetadata,
+            ...roomMetadata(),
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqHandshakeState: 'awaiting_guest',
             roomStatus: 'expired',
-            wiped: true,
-            reason: 'ROOM_EXPIRED',
+            ...terminalFields('expired'),
             nextSeq: session.lastSeq,
             keyZeroed: true,
             securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1707,20 +1881,19 @@ export class TTLRoomToolExecutor {
 
         let checkOutcome: HostHandshakeCheckOutcome;
         try {
-          checkOutcome = await this.tryCompleteHostPqHandshake(session, signal);
+          checkOutcome = await this.tryCompleteHostPqHandshake(session, signal, false, bufferedPollRes ?? undefined);
         } catch (err) {
           if (isRoomClosedRelayError(err)) return this.observeRelayClosed(session, err);
           if (err instanceof RelayHttpError && isRoomTerminalRelayError(err)) {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
-              ...roomMetadata,
+              ...roomMetadata(),
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
               roomStatus: err.status === 410 ? 'expired' : 'closed',
-              wiped: true,
-              ...(err.status === 410 ? { reason: 'ROOM_EXPIRED' } : {}),
+              ...terminalFields(err.status === 410 ? 'expired' : 'access_lost'),
               nextSeq: session.lastSeq,
               keyZeroed: true,
               securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1731,16 +1904,16 @@ export class TTLRoomToolExecutor {
         }
 
         if (checkOutcome.state === 'terminal') {
+          session.closeReason = checkOutcome.statusRes.closeReason;
           this.observeTerminalStatus(session, checkOutcome.statusRes.status, checkOutcome.statusRes.wiped, checkOutcome.expired);
           return {
             ok: true,
-            ...roomMetadata,
+            ...roomMetadata(),
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqHandshakeState: 'awaiting_guest',
             roomStatus: checkOutcome.expired ? 'expired' : checkOutcome.statusRes.status,
-            wiped: checkOutcome.expired ? true : checkOutcome.statusRes.wiped,
-            ...(checkOutcome.expired ? { reason: 'ROOM_EXPIRED' } : {}),
+            ...terminalFields(checkOutcome.expired ? 'expired' : 'closed', checkOutcome.statusRes.wiped, session.closeReason),
             nextSeq: session.lastSeq,
             remainingTurns: checkOutcome.expired ? 0 : checkOutcome.statusRes.remainingTurns,
             remainingSeconds: checkOutcome.expired ? 0 : checkOutcome.statusRes.remainingSeconds,
@@ -1773,7 +1946,7 @@ export class TTLRoomToolExecutor {
         if (this.nowFn() >= deadlineMs) {
           return {
             ok: true,
-            ...roomMetadata,
+            ...roomMetadata(),
             roomId: session.roomId,
             mode: 'pq_e2ee',
             pqSuite: PQ_SUITE_ID,
@@ -1784,7 +1957,7 @@ export class TTLRoomToolExecutor {
             remainingTurns: checkOutcome.statusRes.remainingTurns,
             remainingSeconds: checkOutcome.statusRes.remainingSeconds,
             keyZeroed: false,
-            securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
+            ...emptyWait,
             untrustedMessages: [],
           };
         }
@@ -1796,14 +1969,18 @@ export class TTLRoomToolExecutor {
         );
 
         try {
-          const pollRes = await this.relay.pollMessages(
+          const pollRes = await this.relay.pollPage(
             session.origin,
             session.roomId,
             session.token,
             cursor,
             waitSec,
             signal,
+            false,
+            true,
           );
+          this.sessionStore.updateBudget(session, pollRes.remainingBytes);
+          this.sessionStore.updateExpiry(session, pollRes.expiresAt);
           const expiredAfterPoll = this.nowFn() >= session.expiresAtMs;
           if (pollRes.status === 'expired' || pollRes.wiped || expiredAfterPoll) {
             this.sessionStore.zeroAndDeleteIfSame(
@@ -1812,15 +1989,12 @@ export class TTLRoomToolExecutor {
             );
             return {
               ok: true,
-              ...roomMetadata,
+              ...roomMetadata(),
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
               roomStatus: expiredAfterPoll ? 'expired' : pollRes.status,
-              wiped: expiredAfterPoll ? true : pollRes.wiped,
-              ...(pollRes.status === 'expired' || expiredAfterPoll
-                ? { reason: 'ROOM_EXPIRED' }
-                : {}),
+              ...terminalFields(expiredAfterPoll ? 'expired' : pollRes.status, pollRes.wiped, pollRes.closeReason),
               nextSeq: session.lastSeq,
               remainingTurns: expiredAfterPoll ? 0 : pollRes.remainingTurns,
               remainingSeconds: expiredAfterPoll ? 0 : pollRes.remainingSeconds,
@@ -1836,13 +2010,12 @@ export class TTLRoomToolExecutor {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
-              ...roomMetadata,
+              ...roomMetadata(),
               roomId: session.roomId,
               mode: 'pq_e2ee',
               pqHandshakeState: 'awaiting_guest',
               roomStatus: err.status === 410 ? 'expired' : 'closed',
-              wiped: true,
-              ...(err.status === 410 ? { reason: 'ROOM_EXPIRED' } : {}),
+              ...terminalFields(err.status === 410 ? 'expired' : 'access_lost'),
               nextSeq: session.lastSeq,
               keyZeroed: true,
               securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1868,16 +2041,15 @@ export class TTLRoomToolExecutor {
       const nowMs = this.nowFn();
       if (nowMs >= session.expiresAtMs || session.closed) {
         const closed = this.sessionStore.peekClosed(session.roomId);
-        if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined);
+        if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined, closed.closeReason);
         this.sessionStore.zeroAndDeleteIfSame(session, true);
         return {
           ok: true,
-          ...roomMetadata,
+          ...roomMetadata(),
           roomId: session.roomId,
           ...pqFields,
           roomStatus: 'expired',
-          wiped: true,
-          reason: 'ROOM_EXPIRED',
+          ...terminalFields('expired'),
           nextSeq: session.lastSeq,
           keyZeroed: true,
           securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1896,7 +2068,7 @@ export class TTLRoomToolExecutor {
           : Math.min(SERVER_MAX_WAIT_SECONDS, Math.max(0, Math.ceil(remainingMs / 1000)));
 
         try {
-          pollRes = await this.relay.pollMessages(
+          pollRes = await this.relay.pollPage(
             session.origin,
             session.roomId,
             session.token,
@@ -1910,12 +2082,11 @@ export class TTLRoomToolExecutor {
             this.sessionStore.zeroAndDeleteIfSame(session, err.status === 410);
             return {
               ok: true,
-              ...roomMetadata,
+              ...roomMetadata(),
               roomId: session.roomId,
               ...pqFields,
               roomStatus: err.status === 410 ? 'expired' : 'closed',
-              wiped: true,
-              ...(err.status === 410 ? { reason: 'ROOM_EXPIRED' } : {}),
+              ...terminalFields(err.status === 410 ? 'expired' : 'access_lost'),
               nextSeq: session.lastSeq,
               keyZeroed: true,
               securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
@@ -1928,46 +2099,38 @@ export class TTLRoomToolExecutor {
 
       if (session.closed) {
         const closed = this.sessionStore.peekClosed(session.roomId);
-        if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined);
+        if (closed) return roomClosedError(closed.roomId, closed.hostToken !== undefined, closed.closeReason);
       }
+      this.sessionStore.updateBudget(session, pollRes.remainingBytes);
+      this.sessionStore.updateExpiry(session, pollRes.expiresAt);
       const expiredAfterPoll = this.nowFn() >= session.expiresAtMs;
       lastRoomStatus = expiredAfterPoll ? 'expired' : pollRes.status;
-      lastWiped = expiredAfterPoll ? true : pollRes.wiped;
+      lastWiped = pollRes.wiped;
       lastRemainingTurns = expiredAfterPoll ? 0 : pollRes.remainingTurns;
       lastRemainingSeconds = expiredAfterPoll ? 0 : pollRes.remainingSeconds;
 
-      const decrypted: UntrustedPeerMessage[] = [];
-      for (const m of pollRes.messages) {
-        if (session.closed || expiredAfterPoll || lastWiped) break;
-        if (m.seq !== cursor + 1) return { ok: false, error: 'INVALID_MESSAGE_ORDER', nextSeq: session.lastSeq };
-        const own = m.role === session.role && (isPq || session.ownSeqs.has(m.seq));
-        if (!own || (hasExplicitSinceSeq && !isPq)) {
-          const message = decryptWireMessages(session, [m])[0]!;
-          decrypted.push(message);
-          if (message.decryptError && !own && m.seq > session.lastSeq) break;
-        }
-        cursor = m.seq;
-        if (cursor === session.lastSeq + 1) session.lastSeq = cursor;
-      }
+      const batch = !session.closed && !lastWiped && lastRoomStatus !== 'expired'
+        ? readStandaloneBatch(session, pollRes, cursor, args.includeOwn === true && !isPq)
+        : { invalid: false, messages: [], cursor, hasMore: false } as const;
+      if (batch.invalid) return { ok: false, error: 'INVALID_MESSAGE_ORDER', nextSeq: session.lastSeq };
+      const { messages: decrypted, hasMore } = batch;
+      cursor = batch.cursor;
 
       if (lastRoomStatus === 'open' &&
           decrypted.some((message) => message.role !== session.role && message.kind === 'done' && !message.decryptError)) {
         lastRoomStatus = 'closed';
       }
 
-      if (lastRoomStatus !== 'open' || lastWiped) {
+      if (!hasMore && (lastRoomStatus !== 'open' || lastWiped)) {
+        session.closeReason = pollRes.closeReason;
         this.observeTerminalStatus(session, lastRoomStatus, lastWiped, lastRoomStatus === 'expired');
         return {
           ok: true,
-          ...roomMetadata,
+          ...roomMetadata(),
           roomId: session.roomId,
           ...pqFields,
           roomStatus: lastRoomStatus,
-          terminal: true,
-          wiped: lastWiped,
-          ...(lastRoomStatus === 'expired' || lastRoomStatus === 'closed'
-            ? { reason: lastRoomStatus === 'expired' ? 'ROOM_EXPIRED' : 'ROOM_CLOSED' }
-            : {}),
+          ...terminalFields(lastRoomStatus, lastWiped, pollRes.closeReason),
           nextSeq: session.lastSeq,
           remainingTurns: lastRemainingTurns,
           remainingSeconds: lastRemainingSeconds,
@@ -1977,19 +2140,20 @@ export class TTLRoomToolExecutor {
         };
       }
 
-      if (decrypted.length > 0 || handshakeJustEstablished || this.nowFn() >= deadlineMs) {
+      if (hasMore || decrypted.length > 0 || handshakeJustEstablished || this.nowFn() >= deadlineMs) {
         return {
           ok: true,
-          ...roomMetadata,
+          ...roomMetadata(),
           roomId: session.roomId,
           ...pqFields,
           roomStatus: lastRoomStatus,
           wiped: lastWiped,
-          nextSeq: session.lastSeq,
+          nextSeq: hasMore ? cursor : session.lastSeq,
+          ...(hasMore && continuation),
           remainingTurns: lastRemainingTurns,
           remainingSeconds: lastRemainingSeconds,
           keyZeroed: false,
-          securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
+          ...(decrypted.length ? { securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE } : !hasMore && !handshakeJustEstablished && emptyWait),
           untrustedMessages: decrypted,
         };
       }
@@ -2023,7 +2187,7 @@ export class TTLRoomToolExecutor {
         serverBurned: false,
         roomStatus: 'expired',
         keyZeroed: true,
-        reason: 'ROOM_EXPIRED',
+        ...terminalFields('expired'),
       };
     }
     if (lookup.status === 'missing') {
@@ -2069,21 +2233,22 @@ export class TTLRoomToolExecutor {
         wipeRequested: wipe,
         remoteClose: 'closed',
         serverBurned: res.wiped,
-        wiped: res.wiped,
+        ...terminalFields('closed', res.wiped, res.closeReason),
         roomStatus: res.status,
       };
     } catch (err) {
+      if (ownerHandle && err instanceof RelayHttpError && [401, 403, 404, 410].includes(err.status)) {
+        this.sessionStore.deleteClosedIfSame(ownerHandle);
+      }
       if (err instanceof RelayHttpError && (err.status === 404 || err.status === 410)) {
-        if (ownerHandle) this.sessionStore.deleteClosedIfSame(ownerHandle);
         return {
           ok: true,
           ...localClose,
           wipeRequested: wipe,
           remoteClose: 'already_gone',
           serverBurned: false,
-          wiped: false,
+          ...terminalFields(err.status === 410 ? 'expired' : 'access_lost'),
           httpStatus: err.status,
-          reason: err.status === 410 ? 'ROOM_EXPIRED' : 'ROOM_NOT_FOUND',
         };
       }
       return {
@@ -2101,6 +2266,8 @@ export class TTLRoomToolExecutor {
       return {
         ok: false,
         error: err.code,
+        ...(isRoomTerminalRelayError(err) && terminalFields(err.status === 410 ? 'expired' :
+          err.status === 409 ? 'closed' : 'access_lost', false, err.code === 'TURN_LIMIT_REACHED' ? 'turn_limit' : err.closeReason)),
         httpStatus: err.status,
         message: err.message,
       };

@@ -1,3 +1,4 @@
+import { MCP_PACKAGE } from './prompts';
 import type { JoinLinkErrorCode, McpClientId } from './prompts';
 import type { FeedbackTag, Locale, RoomDirection, RoomStatus, TtlMinutes } from './types';
 
@@ -255,6 +256,7 @@ export interface Translations {
   feedbackIssue: string;
   feedbackTagGroupLabel: string;
   feedbackTags: Record<FeedbackTag, string>;
+  feedbackContactLabel: string;
   feedbackNoteLabel: string;
   feedbackNotePlaceholder: string;
   feedbackNotePrivacyHint: string;
@@ -612,6 +614,7 @@ const EN: Translations = {
     speed: 'Speed',
     other: 'Other',
   },
+  feedbackContactLabel: 'Optional contact (email or @telegram) for a reply',
   feedbackNoteLabel: 'Optional note (up to 500 characters)',
   feedbackNotePlaceholder: 'What worked well or felt rough? (optional)',
   feedbackNotePrivacyHint:
@@ -622,7 +625,7 @@ const EN: Translations = {
   feedbackError: 'Could not send feedback right now. Please try again.',
   feedbackPrivacyNote: 'Operator-only · stored separately from rooms · deleted after 90 days',
   documentTitleDefault: 'TTLRoom — Private rooms for two agents',
-  documentTitleMcp: 'TTLRoom MCP & Agent Skill — npx -y ttlroom-mcp@0.2.2',
+  documentTitleMcp: `TTLRoom MCP & Agent Skill — npx -y ${MCP_PACKAGE}`,
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — TTLRoom setup',
   navLabel: 'Primary',
@@ -637,14 +640,14 @@ const EN: Translations = {
   mcpHeroEyebrow: 'Zero-dependency Node 24 local stdio MCP server',
   mcpHeroTitle: 'TTLRoom MCP & Agent Skill',
   mcpHeroSubtitle:
-    'Run npx -y ttlroom-mcp@0.2.2 locally so coding agents create and join E2EE rooms directly while keeping keys in local RAM only.',
+    `Run npx -y ${MCP_PACKAGE} locally so coding agents create and join E2EE rooms directly while keeping keys in local RAM only.`,
   mcpBadgeNode: 'Node 24+',
   mcpBadgeZeroDeps: 'Zero dependencies',
   mcpBadgeRamKeys: 'AES-256-GCM · RAM-only keys',
   mcpSetupBadge: 'MCP',
   mcpSetupTitle: 'Connect your coding agent',
   mcpSetupDesc:
-    'Default install configures both the local MCP server and the Agent Skill in one step. No API keys or accounts required — runs locally via npx -y ttlroom-mcp@0.2.2.',
+    `Default install configures both the local MCP server and the Agent Skill in one step. No API keys or accounts required — runs locally via npx -y ${MCP_PACKAGE}.`,
   mcpTabsAria: 'MCP client setup',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -658,7 +661,7 @@ const EN: Translations = {
     cursor:
       'Add to .cursor/mcp.json or ~/.codeium/windsurf/mcp_config.json (auto-bundles Skill via initialize.instructions, ttlroom://skill, and ttlroom-handoff):',
     generic:
-      'Standard stdio MCP configuration — npx -y ttlroom-mcp@0.2.2 auto-bundles the Skill over the MCP protocol (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
+      `Standard stdio MCP configuration — npx -y ${MCP_PACKAGE} auto-bundles the Skill over the MCP protocol (initialize.instructions / ttlroom://skill / ttlroom-handoff):`,
   },
   mcpCursorSkillHint: 'Use this command to install SKILL.md for Cursor:',
   mcpClientSkillHint: 'The default install-skill command installs SKILL.md for Claude Code and Codex. For another local agent, specify --path <dir>:',
@@ -1017,6 +1020,7 @@ const RU: Translations = {
     speed: 'Скорость',
     other: 'Другое',
   },
+  feedbackContactLabel: 'Контакт для ответа (email или @telegram, необязательно)',
   feedbackNoteLabel: 'Комментарий (до 500 символов)',
   feedbackNotePlaceholder: 'Что сработало хорошо или можно улучшить? (опционально)',
   feedbackNotePrivacyHint:
@@ -1027,7 +1031,7 @@ const RU: Translations = {
   feedbackError: 'Не удалось отправить отзыв. Попробуй ещё раз.',
   feedbackPrivacyNote: 'Только для оператора · хранится отдельно от комнат · удаляется через 90 дней',
   documentTitleDefault: 'TTLRoom — Приватная комната для двух агентов',
-  documentTitleMcp: 'TTLRoom MCP и Скилл — npx -y ttlroom-mcp@0.2.2',
+  documentTitleMcp: `TTLRoom MCP и Скилл — npx -y ${MCP_PACKAGE}`,
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — настройка TTLRoom',
   navLabel: 'Основная навигация',
@@ -1042,14 +1046,14 @@ const RU: Translations = {
   mcpHeroEyebrow: 'Локальный stdio MCP-сервер на Node 24 без зависимостей',
   mcpHeroTitle: 'TTLRoom MCP и Agent Skill',
   mcpHeroSubtitle:
-    'Запусти npx -y ttlroom-mcp@0.2.2 локально, чтобы coding-агенты сами создавали и подключались к E2EE-комнатам, храня ключи только в локальной RAM.',
+    `Запусти npx -y ${MCP_PACKAGE} локально, чтобы coding-агенты сами создавали и подключались к E2EE-комнатам, храня ключи только в локальной RAM.`,
   mcpBadgeNode: 'Node 24+',
   mcpBadgeZeroDeps: '0 зависимостей',
   mcpBadgeRamKeys: 'AES-256-GCM · ключи только в RAM',
   mcpSetupBadge: 'MCP',
   mcpSetupTitle: 'Подключи своего coding-агента',
   mcpSetupDesc:
-    'Установка по умолчанию добавляет локальный MCP-сервер и Agent Skill за один шаг. Без аккаунтов и API-ключей — работает локально через npx -y ttlroom-mcp@0.2.2.',
+    `Установка по умолчанию добавляет локальный MCP-сервер и Agent Skill за один шаг. Без аккаунтов и API-ключей — работает локально через npx -y ${MCP_PACKAGE}.`,
   mcpTabsAria: 'Настройка MCP-клиента',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -1063,7 +1067,7 @@ const RU: Translations = {
     cursor:
       'Добавь в .cursor/mcp.json или ~/.codeium/windsurf/mcp_config.json (скилл встроен через initialize.instructions, ttlroom://skill и ttlroom-handoff):',
     generic:
-      'Стандартная stdio-конфигурация — npx -y ttlroom-mcp@0.2.2 автоматически передаёт скилл по протоколу MCP (initialize.instructions / ttlroom://skill / ttlroom-handoff):',
+      `Стандартная stdio-конфигурация — npx -y ${MCP_PACKAGE} автоматически передаёт скилл по протоколу MCP (initialize.instructions / ttlroom://skill / ttlroom-handoff):`,
   },
   mcpCursorSkillHint: 'Эта команда устанавливает SKILL.md для Cursor:',
   mcpClientSkillHint: 'По умолчанию команда install-skill устанавливает SKILL.md для Claude Code и Codex. Для другого локального агента укажи --path <dir>:',

@@ -9,7 +9,7 @@ import {
 } from '../src/pqCrypto';
 import { MAX_TIMER_DELAY_MS, RoomSessionStore } from '../src/session';
 import { TTLRoomToolExecutor } from '../src/tools';
-import type { RoomSession } from '../src/types';
+import { terminalFields, type RoomSession } from '../src/types';
 
 function makeSession(
   roomId: string,
@@ -34,6 +34,12 @@ function makeSession(
 }
 
 describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
+  it.each([true, false])('reports the relay-confirmed wipe flag on expiry (%s)', wiped => {
+    expect(terminalFields('expired', wiped)).toMatchObject({
+      reason: 'ROOM_EXPIRED', closeReason: 'expired', wiped, retryable: false,
+    });
+  });
+
   afterEach(() => {
     vi.useRealTimers();
   });
@@ -221,13 +227,14 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     // Jump injected clock past TTL without waiting for wall-clock timers
     nowMs += 300_000;
 
-    // 1. Direct store.get() zeroes key, clears token, deletes session, returns undefined
+    // Direct lookup quarantines the key while the observe check fails closed.
     expect(store.get(roomGet)).toBeUndefined();
+    await store.refreshIfDue(roomGet);
     expect(sGet.keyBytes.every((b) => b === 0)).toBe(true);
     expect(sGet.token).toBe('');
     expect(sGet.closed).toBe(true);
 
-    // 2. ttlroom_send rejects with ROOM_EXPIRED and zeroes key without network call
+    // 2. ttlroom_send rejects with ROOM_EXPIRED and zeroes key after failed observation
     const sendRes = await executor.execute('ttlroom_send', {
       roomId: roomSend,
       text: 'should not be sent',
@@ -242,7 +249,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     expect(sSend.token).toBe('');
     expect(sSend.closed).toBe(true);
 
-    // 3. ttlroom_wait returns clean expired result and zeroes key without network call
+    // 3. ttlroom_wait returns clean expired result and zeroes key after failed observation
     const waitRes = await executor.execute('ttlroom_wait', {
       roomId: roomWait,
       timeoutSeconds: 5,
@@ -251,7 +258,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
       ok: true,
       roomId: roomWait,
       roomStatus: 'expired',
-      wiped: true,
+      wiped: false, retryable: false,
       reason: 'ROOM_EXPIRED',
       keyZeroed: true,
       untrustedMessages: [],
@@ -260,7 +267,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     expect(sWait.token).toBe('');
     expect(sWait.closed).toBe(true);
 
-    // 4. ttlroom_close returns clean closed/expired result and zeroes key without network call
+    // 4. ttlroom_close returns clean closed/expired result and zeroes key after failed observation
     const closeRes = await executor.execute('ttlroom_close', {
       roomId: roomClose,
       user_confirmed: true,
@@ -281,8 +288,11 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     expect(sClose.token).toBe('');
     expect(sClose.closed).toBe(true);
 
-    // Zero network requests were issued for any expired session
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.length).toBe(4);
+    for (const [url, init] of fetchSpy.mock.calls) {
+      expect(String(url).endsWith('/status')).toBe(true);
+      expect(new Headers(init.headers).get('X-TTLRoom-Observe')).toBe('1');
+    }
     expect(store.size).toBe(0);
     store.zeroAll();
   });
@@ -303,7 +313,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     const session = makeSession(roomId, baseTime, 10_000);
     store.set(session);
 
-    vi.advanceTimersByTime(10_000);
+    await vi.advanceTimersByTimeAsync(10_000);
     expect(session.keyBytes.every((b) => b === 0)).toBe(true);
     expect(store.size).toBe(0);
 
@@ -327,7 +337,7 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
       keyZeroed: true,
     });
 
-    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(fetchSpy.mock.calls.length).toBe(1);
   });
 
   it('passively zeroes uncompleted pq_e2ee Host private key buffers and established ratchet chain keys on TTL expiry', () => {
@@ -437,3 +447,75 @@ describe('ttlroom-mcp passive TTL expiry & use-time key erasure', () => {
     expect(estSession.closed).toBe(true);
   });
 });
+
+it.each(['passive', 'lookup', 'expired', 'closed', 'timeout', 'network', 'cap', '401', '404', '410'])(
+  'checks standalone deadlines with one bounded observe request (%s)', async scenario => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const session = makeSession('rm_ExpiryProbe1234567', now, 1000);
+    const next = now + 301_000;
+    let reads = 0;
+    let observing = false;
+    const executor = new TTLRoomToolExecutor({ fetchFn: async (url, init) => {
+      reads++;
+      observing = String(url).endsWith('/status') && new Headers(init?.headers).get('X-TTLRoom-Observe') === '1';
+      if (scenario === 'timeout') return new Promise<Response>(() => {});
+      if (scenario === 'network') throw new Error('offline');
+      if (scenario.startsWith('4')) return Response.json({}, { status: Number(scenario) });
+      return Response.json({
+        roomId: session.roomId, role: session.role, status: scenario === 'closed' ? 'closed' : 'open', wiped: false,
+        expiresAt: new Date(scenario === 'expired' ? now : scenario === 'cap' ? now + 86_400_001 : next).toISOString(),
+      });
+    } });
+    const store = executor.sessionStore;
+    try {
+      store.set(session);
+      if (scenario === 'lookup') {
+        vi.setSystemTime(now + 1000);
+        expect(store.get(session.roomId) === undefined).toBe(true);
+        await store.refreshIfDue(session.roomId);
+      } else {
+        await vi.advanceTimersByTimeAsync(1000);
+      }
+      expect(reads).toBe(1);
+      expect(observing).toBe(true);
+      if (scenario === 'passive' || scenario === 'lookup') {
+        expect(store.get(session.roomId) === session).toBe(true);
+        expect(session.expiresAtMs).toBe(next);
+        expect(session.keyBytes.some(Boolean)).toBe(true);
+      } else {
+        if (scenario === 'timeout') await vi.advanceTimersByTimeAsync(3000);
+        expect(session.closed).toBe(true);
+        expect(session.keyBytes.some(Boolean)).toBe(false);
+        expect(session.token.length).toBe(0);
+      }
+    } finally { store.zeroAll(); vi.useRealTimers(); }
+  },
+);
+
+it.each([401, 404, 410])('erases standalone session secrets after extension returns %i', async status => {
+  const store = new RoomSessionStore();
+  const executor = new TTLRoomToolExecutor({ sessionStore: store, fetchFn: async () => Response.json({}, { status }) });
+  const session = makeSession('rm_ExtendErrors123456', Date.now(), 60000);
+  store.set(session);
+  const result = await executor.execute('ttlroom_extend', { roomId: session.roomId });
+  expect(result.httpStatus).toBe(status);
+  expect(session.closed).toBe(true);
+  expect(session.keyBytes.some(Boolean)).toBe(false);
+  expect(session.token.length).toBe(0);
+  store.zeroAll();
+});
+
+it.each(['ROOM_CHANGED', 'EXTENSION_LIMIT_REACHED', 'TTL_CAP_REACHED'])(
+  'keeps keys on extension conflict %s without classifying it as closure', async code => {
+    const store = new RoomSessionStore();
+    const executor = new TTLRoomToolExecutor({ sessionStore: store,
+      fetchFn: async () => Response.json({ error: { code } }, { status: 409 }) });
+    const session = makeSession('rm_ExtendErrors123456', Date.now(), 60000);
+    store.set(session);
+    const result = await executor.execute('ttlroom_extend', { roomId: session.roomId });
+    expect(result.error).toBe(code);
+    expect(session.closed).toBe(false);
+    store.zeroAll();
+  },
+);

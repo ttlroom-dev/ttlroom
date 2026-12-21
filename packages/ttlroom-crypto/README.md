@@ -1,6 +1,7 @@
 # @ttlroom/crypto
 
-MIT-licensed shared TTLRoom wire primitives. This package has no runtime npm
+Shared TTLRoom wire primitives licensed under [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`).
+This package has no runtime npm
 dependencies. Its ESM exports and TypeScript declarations come from `dist/`:
 
 - `@ttlroom/crypto`: canonical unpadded base64url, byte erasure, AAD and payload

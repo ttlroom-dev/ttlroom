@@ -151,7 +151,7 @@ it.each(['tamper', 'gap'])('latches a diagnostic on %s without advancing, retryi
   expect(log).toHaveLength(calls);
 });
 
-it.each([401, 404, 410])('retains a batch offline but invalidates it on confirmed HTTP %s', async code => {
+it.each([401, 403, 404, 410])('retains a batch offline but invalidates it on confirmed HTTP %s', async code => {
   const { history, wire, watcher, respond, session } = harness();
   history.push(wire(1));
   const first = await watcher.drain();
@@ -163,7 +163,7 @@ it.each([401, 404, 410])('retains a batch offline but invalidates it on confirme
   respond(code);
   expect(await watcher.drain()).toMatchObject({
     ok: true, terminal: true, keyZeroed: true, roomStatus: code === 410 ? 'expired' : 'closed',
-    wiped: true, untrustedMessages: [],
+    wiped: false, retryable: false, reason: code === 410 ? 'ROOM_EXPIRED' : 'RELAY_ACCESS_LOST', untrustedMessages: [],
   });
   expect(session.closed).toBe(true);
   expect(watcher.status().hasUnackedBatch).toBe(false);
@@ -171,13 +171,13 @@ it.each([401, 404, 410])('retains a batch offline but invalidates it on confirme
 
 it('holds only one bounded batch and accepts a receipt on the next drain', async () => {
   const { history, wire, watcher } = harness();
-  for (let seq = 1; seq <= 6; seq++) history.push(wire(seq));
+  for (let seq = 1; seq <= 42; seq++) history.push(wire(seq));
   const [a, b] = await Promise.all([watcher.drain(), watcher.drain()]);
   expect(a.batchId).toBe(b.batchId);
-  expect(a.untrustedMessages).toHaveLength(4);
+  expect(a.untrustedMessages).toHaveLength(40);
   const next = await watcher.drain(String(a.batchId));
-  expect(next.untrustedMessages).toMatchObject([{ seq: 5 }, { seq: 6 }]);
-  expect(watcher.status()).toMatchObject({ acknowledgedSeq: 4, processedSeq: 6 });
+  expect(next.untrustedMessages).toMatchObject([{ seq: 41 }, { seq: 42 }]);
+  expect(watcher.status()).toMatchObject({ acknowledgedSeq: 40, processedSeq: 42 });
   expect((await watcher.ack(String(a.batchId))).ok).toBe(true);
   expect(watcher.status().hasUnackedBatch).toBe(true);
 });
@@ -375,13 +375,13 @@ it('bounds the entire bridged wait including a blocked room queue before the IPC
 
 it('returns the closed receipt on drain after a terminal batch and an own-only tail', async () => {
   const { watcher, history, wire, close, session } = harness();
-  history.push(wire(1), wire(2), wire(3), wire(4), { ...wire(5), role: 'host' });
-  session.ownSeqs.add(5);
+  history.push(...Array.from({ length: 40 }, (_, i) => wire(i + 1)), { ...wire(41), role: 'host' });
+  session.ownSeqs.add(41);
   close();
   const batch = await watcher.drain();
-  expect(batch).toMatchObject({ terminal: true, keyZeroed: false, ackRequired: true, toSeq: 4 });
+  expect(batch).toMatchObject({ terminal: true, keyZeroed: false, ackRequired: true, toSeq: 40 });
   expect(await watcher.drain(String(batch.batchId))).toMatchObject({
-    ok: true, terminal: true, keyZeroed: true, roomStatus: 'closed', acknowledgedSeq: 5, untrustedMessages: [],
+    ok: true, terminal: true, keyZeroed: true, roomStatus: 'closed', acknowledgedSeq: 41, untrustedMessages: [],
   });
   expect(session.keyBytes.some(Boolean)).toBe(false);
 });
@@ -629,4 +629,74 @@ it('spends no wake budget across four active waits then wakes on the fifth peer 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('reschedules cleanup on a peer extension, ignores stale status and wipes at the new deadline', async () => {
+  vi.useFakeTimers();
+  try {
+    const { session, emit, executor } = harness();
+    const next = session.expiresAtMs + 300_000;
+    const old = session.expiresAt;
+    emit('extend', { expiresAt: new Date(next).toISOString() });
+    emit('status', { expiresAt: old });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(session.expiresAtMs).toBe(next);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(executor.sessionStore.get(roomId) === session).toBe(true);
+    expect(session.keyBytes.some(Boolean)).toBe(true);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(session.closed).toBe(true);
+    expect(session.keyBytes.some(Boolean)).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it('retains 2400 Classic fingerprints and fails closed on overflow', async () => {
+  const { history, wire, watcher } = harness({ enabled: false });
+  const first = wire(1);
+  const second = wire(2);
+  let receipt: string | undefined;
+  for (let offset = 0; offset < 2400; offset += 40) {
+    history.length = 0;
+    for (let n = offset + 1; n <= offset + 40; n++) history.push(n === 1 ? first : n === 2 ? second : wire(n));
+    const batch = await watcher.drain(receipt);
+    expect(batch.untrustedMessages).toHaveLength(40);
+    receipt = String(batch.batchId);
+  }
+  history.length = 0;
+  history.push({ ...first, seq: 2401 }, wire(2402), { ...second, seq: 2403 }, { ...first, seq: 2404 });
+  expect(await watcher.drain(receipt)).toMatchObject({ ok: false, error: 'ROOM_LIMIT_REACHED' });
+  expect(watcher.status().processedSeq).toBe(2401);
+});
+
+it.each(['leased', 'retrying'])('renews a %s wake across an SSE extension near expiry', async state => {
+  vi.useFakeTimers();
+  try {
+    const notify = vi.fn().mockResolvedValue(undefined);
+    if (state === 'retrying') notify.mockRejectedValueOnce(new Error());
+    const { session, emit, wire, watcher } = harness({ onAvailability: notify, retryMs: 2000, heartbeatMs: 180_000 });
+    await vi.advanceTimersByTimeAsync(59_000);
+    emit('message', { message: wire(1) });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(watcher.status().wake.state).toBe(state);
+    emit('extend', { expiresAt: new Date(session.expiresAtMs + 300_000).toISOString() });
+    await vi.advanceTimersByTimeAsync(state === 'retrying' ? 2000 : 120_000);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(session.closed).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it('stops before a 96 KiB boundary and resumes at the first undelivered Classic message', async () => {
+  const { history, session, watcher, wire } = harness({ enabled: false });
+  for (let seq = 1; seq <= 8; seq++) {
+    history.push({ ...wire(seq), ...encryptE2eePayload(session.keyBytes, {
+      roomId, role: 'guest', kind: 'msg', payload: { text: 'x'.repeat(16_300) },
+    }) });
+  }
+  const first = await watcher.drain();
+  expect(Buffer.byteLength(JSON.stringify(first.untrustedMessages))).toBeLessThanOrEqual(98_304);
+  expect(Object.keys(first).indexOf('batchId')).toBeLessThan(Object.keys(first).indexOf('untrustedMessages'));
+  expect(first.toSeq).toBe(5);
+  const second = await watcher.drain(String(first.batchId));
+  expect(second.fromSeq).toBe(6);
+  expect(second.toSeq).toBe(8);
 });

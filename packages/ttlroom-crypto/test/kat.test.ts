@@ -273,7 +273,8 @@ describe('shared guards and cleanup', () => {
     const never = { hkdfSha256: (): Bytes => { throw new Error('HKDF must not run'); } };
     expect(() => runKeySchedule(initialChainSchedule(input), never))
       .toThrow(expect.objectContaining({ reason: 'x25519-zero' }));
-    expect(() => runKeySchedule(ratchetStepSchedule(new Uint8Array(32), 'host', 64), never))
+    expect(() => ratchetStepSchedule(new Uint8Array(32), 'host', 639).next()).not.toThrow();
+    expect(() => runKeySchedule(ratchetStepSchedule(new Uint8Array(32), 'host', 640), never))
       .toThrow(expect.objectContaining({ reason: 'turn' }));
     const privateKey = await webX25519Private(kat.pq.hostXScalar);
     await expect(web.deriveX25519SharedSecret(privateKey, new Uint8Array(32)))

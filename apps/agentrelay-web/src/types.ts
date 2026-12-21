@@ -249,6 +249,7 @@ export interface FeedbackSubmission {
   surface: FeedbackSurface;
   tag?: FeedbackTag;
   note?: string;
+  contact?: string;
   viewport: FeedbackViewport;
   lang: Locale;
 }

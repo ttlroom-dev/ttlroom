@@ -46,7 +46,10 @@ export async function watch(
         const session = typeof req.handle === 'string' ? sessionStore.resolveHandle(req.handle)
           : typeof req.roomId === 'string' ? sessionStore.get(req.roomId) : undefined;
         const watcher = session?.owner?.watcher;
-        if (!watcher && req.method === 'drain') return sessionStore.watcherResult(req.roomId, req.handle) ?? missing;
+        if (!watcher && (req.method === 'drain' || req.method === 'status')) {
+          const end = sessionStore.watcherResult(req.roomId, req.handle);
+          if (req.method === 'drain' || end?.reason === 'RELAY_ACCESS_LOST') return end ?? missing;
+        }
         if (!watcher || (req.roomId !== undefined && req.roomId !== session?.roomId)) return missing;
         if (req.method === 'status') return { ok: true, profile: ep.profile, generation, ...watcher.status() };
         if (req.method === 'ack') return watcher.ack(req.batchId);
@@ -115,7 +118,10 @@ export async function watch(
     if (initialDrain) {
       const info = metadata(session);
       const batch = await watcher.drain();
-      return batch.ok ? { ...result, ...info, ...batch } : batch;
+      // The join result has an empty message list. Let the drain insert its own
+      // list after the receipt so clients see the ID before the large payload.
+      const { untrustedMessages, ...joined } = result;
+      return batch.ok ? { ...joined, ...info, ...batch } : batch;
     }
     if (strictCustody && creating) {
       if (typeof result.guestInviteUrl !== 'string') throw new IpcError('IPC_REQUEST_FAILED');

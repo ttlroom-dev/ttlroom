@@ -1,6 +1,6 @@
 import { zeroBuffer } from './crypto.js';
 import { zeroPqSessionState } from './pqCrypto.js';
-import { UNTRUSTED_PEER_SECURITY_NOTICE, type CreateRoomMode, type RoomSession } from './types.js';
+import { terminalFields, type CreateRoomMode, type RoomSession } from './types.js';
 
 /**
  * Maximum safe 32-bit signed delay for Node.js setTimeout (~24.8 days).
@@ -14,6 +14,7 @@ const MAX_CLOSED_GUESTS = 256;
 export type ClosedRoomHandle = {
   roomId: string;
   closed: true;
+  closeReason?: string | null;
 } & ({ origin: string; mode: CreateRoomMode; hostToken: string } | { hostToken?: never });
 
 interface ClosedEntry {
@@ -36,7 +37,8 @@ export interface ExpiredSessionMetadata {
 interface WatchEnd {
   handle: string;
   roomId: string;
-  cause: 'closed' | 'expired' | 'wiped';
+  cause: 'closed' | 'expired' | 'wiped' | 'access_lost';
+  closeReason?: string | null;
   nextSeq: number;
   acknowledgedSeq: number;
   remainingTurns?: number;
@@ -63,6 +65,8 @@ export class RoomSessionStore {
   private readonly expiredTombstones = new Map<string, ExpiredSessionMetadata>();
   private readonly watchEnds = new Map<string, WatchEnd>();
   private readonly roomOperations = new Map<string, Promise<void>>();
+  private readonly checking = new WeakMap<RoomSession, Promise<void>>();
+  observeExpiry?: (session: RoomSession, signal: AbortSignal) => Promise<string | undefined>;
   private readonly nowFn: () => number;
 
   constructor(options: RoomSessionStoreOptions = {}) {
@@ -91,9 +95,9 @@ export class RoomSessionStore {
     }
   }
 
-  revokeIfSame(session: RoomSession, expired: boolean): void {
-    if (!expired) this.rememberWatcherEnd(session, 'wiped');
-    this.zeroAndDeleteIfSame(session, expired);
+  revokeIfSame(session: RoomSession, cause: 'expired' | 'access_lost' | 'wiped'): void {
+    if (cause !== 'expired') this.rememberWatcherEnd(session, cause);
+    this.zeroAndDeleteIfSame(session, cause === 'expired');
   }
 
   private rememberWatcherEnd(session: RoomSession, cause: WatchEnd['cause']): void {
@@ -101,7 +105,7 @@ export class RoomSessionStore {
     if (!owner?.watcher || this.sessions.get(session.roomId) !== session) return;
     const { roomId, expiresAtMs, lastSeq } = session;
     this.watchEnds.set(roomId, {
-      roomId, cause, handle: owner.sessionHandle, nextSeq: lastSeq,
+      roomId, cause, closeReason: session.closeReason, handle: owner.sessionHandle, nextSeq: lastSeq,
       ...owner.watcher.receiptMetadata(),
       // Local expiry must still be visible to an immediately following IPC read.
       until: cause === 'expired' ? this.now() + 60_000 : expiresAtMs,
@@ -121,13 +125,65 @@ export class RoomSessionStore {
       const roomStatus = cause === 'expired' ? 'expired' : 'closed';
       return {
         ok: true, roomId: end.roomId, roomStatus, nextSeq, acknowledgedSeq,
-        terminal: true, keyZeroed: true, wiped: cause !== 'closed',
-        reason: cause === 'closed' ? 'ROOM_CLOSED' : roomStatus === 'expired' ? 'ROOM_EXPIRED' : 'ROOM_WIPED',
+        keyZeroed: true,
+        ...terminalFields(cause === 'access_lost' ? cause : roomStatus, cause === 'wiped', end.closeReason),
         remainingTurns: roomStatus === 'expired' ? 0 : remainingTurns,
         remainingSeconds: roomStatus === 'expired' ? 0 : remainingSeconds,
-        securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE, untrustedMessages: [],
+        untrustedMessages: [],
       };
     }
+  }
+
+  // Standalone stdio has no event stream. Quarantine the session until an authenticated
+  // read confirms the new deadline. The timeout includes time waiting for a busy room.
+  refreshIfDue(roomId: string): Promise<void> | undefined {
+    const session = this.sessions.get(roomId);
+    if (!session || this.now() < session.expiresAtMs) return;
+    const observe = this.observeExpiry;
+    if (!observe || session.closed || session.owner || session.finalTurnOnly ||
+        !(this.now() < Date.parse(session.createdAt) + 86_400_000)) {
+      this.zeroAndDeleteIfSame(session, true);
+      return;
+    }
+    const pending = this.checking.get(session);
+    if (pending) return pending;
+    const controller = new AbortController();
+    let timer: NodeJS.Timeout;
+    const timeout = new Promise<void>(resolve => {
+      timer = setTimeout(() => { controller.abort(); resolve(); }, 3000);
+      timer.unref();
+    });
+    const check = this.runRoomOperation(roomId, async () => {
+      if (controller.signal.aborted || session.closed || this.now() < session.expiresAtMs) return;
+      const expiresAt = await Promise.race([observe(session, controller.signal), timeout]);
+      if (!controller.signal.aborted) this.updateExpiry(session, expiresAt);
+    });
+    const result = Promise.race([check, timeout]).catch(() => {
+      // A failed observation cannot authorize retention.
+    }).finally(() => {
+      clearTimeout(timer);
+      this.checking.delete(session);
+      if (this.now() >= session.expiresAtMs) this.zeroAndDeleteIfSame(session, true);
+    });
+    this.checking.set(session, result);
+    return result;
+  }
+
+  updateBudget(session: RoomSession, remainingBytes: unknown): void {
+    if (typeof remainingBytes === 'number' && Number.isSafeInteger(remainingBytes) && remainingBytes >= 0) {
+      session.remainingBytes = Math.min(session.remainingBytes ?? Infinity, remainingBytes);
+    }
+  }
+
+  updateExpiry(session: RoomSession, expiresAt: unknown): void {
+    if (this.sessions.get(session.roomId) !== session || session.closed || typeof expiresAt !== 'string') return;
+    const ms = Date.parse(expiresAt);
+    // A status read started before an extension can finish after the SSE event.
+    if (!Number.isFinite(ms) || ms <= this.now() || ms <= session.expiresAtMs ||
+        !(ms <= Date.parse(session.createdAt) + 86_400_000)) return;
+    session.expiresAtMs = ms;
+    session.expiresAt = new Date(ms).toISOString();
+    this.scheduleExpiry(session.roomId, ms, () => { void this.refreshIfDue(session.roomId); });
   }
 
   set(session: RoomSession): void {
@@ -159,7 +215,7 @@ export class RoomSessionStore {
     }
 
     this.sessions.set(session.roomId, session);
-    this.scheduleExpiry(session.roomId, session.expiresAtMs, () => this.zeroAndDeleteIfSame(session, true));
+    this.scheduleExpiry(session.roomId, session.expiresAtMs, () => { void this.refreshIfDue(session.roomId); });
   }
 
   /** Replace the exact active instance with a key-free terminal handle until TTL. */
@@ -175,6 +231,7 @@ export class RoomSessionStore {
     const handle: ClosedRoomHandle = session.role === 'host'
       ? { roomId, origin: session.origin, mode: session.encryptionMode ?? 'e2ee', hostToken: session.token, closed: true }
       : { roomId, closed: true };
+    if (session.closeReason) handle.closeReason = session.closeReason;
     const expired = { roomId, lastSeq: session.lastSeq, expiresAt: session.expiresAt };
     this.zeroAndDeleteIfSame(session);
     const entries = session.role === 'host' ? this.closedOwners : this.closedGuests;
@@ -189,8 +246,7 @@ export class RoomSessionStore {
 
   /**
    * Returns the active session if present and unexpired.
-   * If the stored session has reached or passed `expiresAtMs`, it is immediately
-   * zeroed, deleted, and `undefined` is returned.
+   * A standalone session awaiting expiry verification is inaccessible.
    */
   get(roomId: string): RoomSession | undefined {
     const lookup = this.getChecked(roomId);
@@ -205,7 +261,7 @@ export class RoomSessionStore {
 
   /**
    * Use-time expiry-checked lookup distinguishing active, closed, expired
-   * (just zeroed or previously reaped), and missing sessions.
+   * (quarantined or reaped), and missing sessions.
    */
   getChecked(roomId: string): SessionLookupResult {
     const session = this.sessions.get(roomId);
@@ -235,7 +291,7 @@ export class RoomSessionStore {
         lastSeq: session.lastSeq,
         expiresAt: session.expiresAt,
       };
-      this.zeroAndDeleteIfSame(session, true);
+      void this.refreshIfDue(roomId);
       return { status: 'expired', expired };
     }
 

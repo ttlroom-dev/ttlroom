@@ -1,6 +1,6 @@
 {
   "name": "ttlroom-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
   "homepage": "https://ttlroom.dev",
   "repository": {
@@ -13,7 +13,7 @@
   },
   "type": "module",
   "private": false,
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=24.0.0"
   },

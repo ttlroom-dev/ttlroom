@@ -24,6 +24,7 @@ export type SafeRelayErrorCode =
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
+  | 'TURN_LIMIT_REACHED'
   | 'ROOM_CLOSED'
   | 'ROOM_EXPIRED'
   | 'PQ_HANDSHAKE_REQUIRED'
@@ -33,6 +34,9 @@ export type SafeRelayErrorCode =
   | 'MESSAGE_BYTES_EXCEEDED'
   | 'ROOM_BYTES_EXCEEDED'
   | 'TOO_MANY_SUBSCRIBERS'
+  | 'EXTENSION_LIMIT_REACHED'
+  | 'ROOM_CHANGED'
+  | 'TTL_CAP_REACHED'
   | 'RATE_LIMITED'
   | 'ROOM_LIMIT_REACHED'
   | 'INVALID_API_RESPONSE'
@@ -49,6 +53,9 @@ interface SafeRelayErrorDescriptor {
  * are NEVER forwarded into tool results or diagnostics.
  */
 const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>> = Object.freeze({
+  EXTENSION_LIMIT_REACHED: { code: 'EXTENSION_LIMIT_REACHED', message: 'Room extension limit reached. Do not retry.' },
+  ROOM_CHANGED: { code: 'ROOM_CHANGED', message: 'Room changed during extension. Check status and retry if still needed.' },
+  TTL_CAP_REACHED: { code: 'TTL_CAP_REACHED', message: 'Room lifetime reached 24 hours.' },
   INVALID_REQUEST: {
     code: 'INVALID_REQUEST',
     message: 'TTLRoom relay rejected the request parameters.',
@@ -75,7 +82,7 @@ const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>
   },
   UNAUTHORIZED: {
     code: 'UNAUTHORIZED',
-    message: 'TTLRoom relay rejected room authorization.',
+    message: 'Authorization failed. ROOM_EXPIRED_OR_PURGED is possible. Do not retry. Verify the invite.',
   },
   FORBIDDEN: {
     code: 'FORBIDDEN',
@@ -94,7 +101,7 @@ const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>
     message: 'TTLRoom session is closed.',
   },
   TURN_LIMIT_REACHED: {
-    code: 'ROOM_CLOSED',
+    code: 'TURN_LIMIT_REACHED',
     message: 'TTLRoom reached its maximum turn limit and is closed.',
   },
   ROOM_EXPIRED: {
@@ -127,7 +134,7 @@ const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>
   },
   RAM_CAPACITY_REACHED: {
     code: 'ROOM_LIMIT_REACHED',
-    message: 'TTLRoom relay RAM capacity reached; retry shortly.',
+    message: 'TTLRoom relay storage capacity reached. Retry shortly.',
   },
   TOO_MANY_SUBSCRIBERS: {
     code: 'TOO_MANY_SUBSCRIBERS',
@@ -168,7 +175,7 @@ function mapUpstreamHttpError(status: number, rawCode: unknown): SafeRelayErrorD
     case 401:
       return {
         code: 'UNAUTHORIZED',
-        message: 'TTLRoom relay rejected room authorization.',
+        message: 'Authorization failed. ROOM_EXPIRED_OR_PURGED is possible. Do not retry. Verify the invite.',
       };
     case 403:
       return {
@@ -212,7 +219,7 @@ export class RelayHttpError extends Error {
   readonly status: number;
   readonly code: SafeRelayErrorCode;
 
-  constructor(status: number, code: SafeRelayErrorCode, message: string) {
+  constructor(status: number, code: SafeRelayErrorCode, message: string, readonly closeReason?: unknown) {
     super(message);
     this.name = 'RelayHttpError';
     this.status = status;
@@ -223,6 +230,7 @@ export class RelayHttpError extends Error {
 interface ApiErrorShape {
   error?: {
     code?: unknown;
+    closeReason?: unknown;
   };
 }
 
@@ -245,7 +253,7 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     const rawCode =
       errObj && typeof errObj === 'object' && !Array.isArray(errObj) ? errObj.code : undefined;
     const mapped = mapUpstreamHttpError(res.status, rawCode);
-    throw new RelayHttpError(res.status, mapped.code, mapped.message);
+    throw new RelayHttpError(res.status, mapped.code, mapped.message, errObj?.closeReason);
   }
 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -263,7 +271,7 @@ export interface StreamOptions {
   signal: AbortSignal;
   heartbeatMs?: number;
   sseFallbackTimeoutMs?: number;
-  onEvent: (type: 'snapshot' | 'pq_handshake' | 'message' | 'closed', data: Record<string, unknown>) => Promise<void> | void;
+  onEvent: (type: 'snapshot' | 'extend' | 'status' | 'pq_handshake' | 'message' | 'closed', data: Record<string, unknown>) => Promise<void> | void;
 }
 
 export class StreamUnavailable extends Error {}
@@ -303,7 +311,7 @@ async function consumeEvents(body: ReadableStream<Uint8Array>, options: StreamOp
     if (size > limit) throw new StreamUnavailable('SSE_EVENT_LIMIT');
     if (!line) {
       if (event) pulse();
-      if (fields.some(Boolean) && (event === 'snapshot' || event === 'message' || event === 'pq_handshake' || event === 'closed')) {
+      if (fields.some(Boolean) && (event === 'snapshot' || event === 'extend' || event === 'status' || event === 'message' || event === 'pq_handshake' || event === 'closed')) {
         let data;
         try { data = JSON.parse(fields.join('\n')); }
         catch { throw new StreamUnavailable('INVALID_EVENT'); }
@@ -443,8 +451,8 @@ export class TTLRoomRelayClient {
     return parseJsonOrThrow<CompletePqHandshakeApiResponse>(res);
   }
 
-  private requestSignal(signal?: AbortSignal) {
-    const timeout = AbortSignal.timeout(this.requestTimeoutMs);
+  private requestSignal(signal?: AbortSignal, waitSeconds = 0) {
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs + Math.ceil(waitSeconds * 1000));
     return signal ? AbortSignal.any([signal, timeout]) : timeout;
   }
 
@@ -509,6 +517,32 @@ export class TTLRoomRelayClient {
   }
 
   async pollMessages(
+    origin: string, roomId: string, token: string, after: number, waitSeconds: number,
+    signal?: AbortSignal, observe = false, awaitHandshake = false,
+  ): Promise<PollMessagesApiResponse> {
+    let page = await this.pollPage(origin, roomId, token, after, waitSeconds, signal, observe, awaitHandshake);
+    if (!page.hasMore) return page;
+    const role = page.role;
+    const messages: PollMessagesApiResponse['messages'] = [];
+    for (;;) {
+      if (page.roomId !== roomId || page.role !== role || !Array.isArray(page.messages) ||
+          messages.length + page.messages.length > 1200 || (page.hasMore && !page.messages.length)) {
+        throw new RelayHttpError(200, 'INVALID_API_RESPONSE', 'Invalid history page.');
+      }
+      if (page.wiped || page.status === 'expired') return { ...page, messages: [] };
+      for (const message of page.messages) {
+        if (message.seq !== after + 1) throw new RelayHttpError(200, 'INVALID_API_RESPONSE', 'Invalid history cursor.');
+        messages.push(message);
+        after = message.seq;
+      }
+      if (!page.hasMore) return { ...page, messages };
+      page = await this.pollPage(origin, roomId, token, after, 0, signal, observe, awaitHandshake);
+    }
+  }
+
+  // Standalone readers only need one page per bounded delivery. Reconciliation
+  // and watch high-water checks use pollMessages to collect contiguous history.
+  async pollPage(
     origin: string,
     roomId: string,
     token: string,
@@ -516,17 +550,19 @@ export class TTLRoomRelayClient {
     waitSeconds: number,
     signal?: AbortSignal,
     observe = false,
+    awaitHandshake = false,
   ): Promise<PollMessagesApiResponse> {
     const params = new URLSearchParams({
       after: String(after),
       wait: String(waitSeconds),
+      ...(awaitHandshake && { awaitHandshake: '1' }),
     });
     const res = await this.request(
       `${origin}/api/rooms/${encodeURIComponent(roomId)}/messages?${params.toString()}`,
       {
         method: 'GET',
         redirect: 'error',
-        signal: waitSeconds === 0 ? this.requestSignal(signal) : signal,
+        signal: this.requestSignal(signal, waitSeconds),
         headers: {
           Accept: 'application/json',
           'X-Relay-Token': token,
@@ -535,6 +571,25 @@ export class TTLRoomRelayClient {
       },
     );
     return parseJsonOrThrow<PollMessagesApiResponse>(res);
+  }
+
+  async extendRoom(origin: string, roomId: string, token: string, extendSeconds: number) {
+    const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/extend`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(this.requestTimeoutMs),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Relay-Token': token },
+      body: JSON.stringify({ extendSeconds }),
+    });
+    const { ok, expiresAt, maxExpiresAt, extendedBySeconds, remainingSeconds, extensionsUsed } =
+      await parseJsonOrThrow<{ ok: boolean; expiresAt: string; maxExpiresAt: string;
+        extendedBySeconds: number; remainingSeconds: number; extensionsUsed: number }>(res);
+    const iso = (s: string) => typeof s === 'string' && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s;
+    if (res.status !== 200 || ok !== true || !iso(expiresAt) || !iso(maxExpiresAt) || expiresAt > maxExpiresAt ||
+        !Number.isInteger(extensionsUsed) || extensionsUsed < 1 || extensionsUsed > 20 ||
+        !Number.isInteger(remainingSeconds) || remainingSeconds < 0 || remainingSeconds > 86_400 ||
+        !Number.isInteger(extendedBySeconds) || extendedBySeconds < 1 || extendedBySeconds > extendSeconds) {
+      throw new RelayHttpError(res.status, 'INVALID_API_RESPONSE', 'Invalid extension response.');
+    }
+    return { ok, expiresAt, maxExpiresAt, extendedBySeconds, remainingSeconds, extensionsUsed };
   }
 
   async closeRoom(

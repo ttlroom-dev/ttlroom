@@ -52,6 +52,7 @@ import {
 } from './pqCrypto';
 import {
   CANONICAL_SKILL_MD,
+  MCP_PACKAGE,
   MCP_CLIENT_CONFIGS,
   MCP_CLIENT_IDS,
   MCP_CLIENT_SKILL_COMMANDS,
@@ -99,6 +100,7 @@ const LEGACY_THEME_STORAGE_KEY = 'agentrelay:theme';
 const HOST_SESSION_STORAGE_KEY = 'ttlroom:hostSession';
 const LEGACY_HOST_SESSION_STORAGE_KEY = 'agentrelay:hostSession';
 const IMPORTED_ROOM_HISTORY_STATE = { importedRoom: true };
+const HOST_WATCH_HISTORY_STATE = { ...IMPORTED_ROOM_HISTORY_STATE, hostWatch: true };
 // Only non-secret recovery hints go into history. Tokens and the host pin stay in RAM.
 const PQ_GUEST_HISTORY_STATE = { ...IMPORTED_ROOM_HISTORY_STATE, pqGuest: true };
 const BURN_CONFIRM_GUARD_MS = 250;
@@ -113,6 +115,11 @@ function isTimestampExpired(expiresAt: string | null | undefined, nowMs = Date.n
   }
   const expMs = Date.parse(expiresAt);
   return !Number.isNaN(expMs) && expMs <= nowMs;
+}
+
+// A poll started before an SSE extension can arrive after it.
+function latestExpiry(current: string, incoming?: string): string {
+  return incoming && Date.parse(incoming) > Date.parse(current) ? incoming : current;
 }
 
 function useRoomStatusPoll({
@@ -359,7 +366,7 @@ function readStoredHostSession(): HostSession | null {
       topic: typeof parsed.topic === 'string' ? parsed.topic : '',
       ttlMinutes: typeof parsed.ttlMinutes === 'number' ? parsed.ttlMinutes : 30,
       expiresAt: parsed.expiresAt,
-      maxTurns: typeof parsed.maxTurns === 'number' ? parsed.maxTurns : 20,
+      maxTurns: typeof parsed.maxTurns === 'number' ? parsed.maxTurns : 200,
       status:
         parsed.status === 'open' ||
         parsed.status === 'active' ||
@@ -642,15 +649,18 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
   const [submitError, setSubmitError] = useState(false);
 
   const noteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const contactInputRef = useRef<HTMLInputElement | null>(null);
+  const clearFeedbackFields = () => {
+    if (noteInputRef.current) noteInputRef.current.value = '';
+    if (contactInputRef.current) contactInputRef.current.value = '';
+  };
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (noteInputRef.current) {
-        noteInputRef.current.value = '';
-      }
+      clearFeedbackFields();
     };
   }, []);
 
@@ -660,9 +670,7 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
     setSubmitting(false);
     setSubmitted(false);
     setSubmitError(false);
-    if (noteInputRef.current) {
-      noteInputRef.current.value = '';
-    }
+    clearFeedbackFields();
   }, [contextKey]);
 
   const handleSelectRating = (nextRating: FeedbackRating, targetEl: HTMLElement | null) => {
@@ -683,9 +691,7 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
       setRating(null);
       setSelectedTag(null);
       setSubmitError(false);
-      if (noteInputRef.current) {
-        noteInputRef.current.value = '';
-      }
+      clearFeedbackFields();
     }
   };
 
@@ -707,6 +713,7 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
         surface,
         tag: selectedTag ?? undefined,
         note: note || undefined,
+        contact: contactInputRef.current?.value,
         viewport,
         lang: locale,
       });
@@ -714,9 +721,7 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
         return;
       }
       if (res.ok) {
-        if (noteInputRef.current) {
-          noteInputRef.current.value = '';
-        }
+        clearFeedbackFields();
         setSubmitted(true);
         setSubmitError(false);
         triggerHaptic('success');
@@ -849,6 +854,20 @@ function FeedbackCard({ locale, surface, mode, contextKey, onClose, headingRef }
               >
                 {t.feedbackNotePrivacyHint}
               </p>
+
+              <label className="feedback-contact-label" htmlFor={`feedback-contact-${mode}`}>
+                {t.feedbackContactLabel}
+              </label>
+              <input
+                id={`feedback-contact-${mode}`}
+                ref={contactInputRef}
+                className="feedback-contact-input"
+                type="text"
+                autoComplete="off"
+                maxLength={120}
+                placeholder="email / @telegram"
+                data-testid="feedback-contact-input"
+              />
 
               {submitError && (
                 <div className="ttl-banner danger" role="alert" data-testid="feedback-error">
@@ -1383,10 +1402,7 @@ function SpectatorPanel({
         statusCallbackRef.current({ status: 'expired', closeReason: 'expired' });
         return;
       }
-      if (remainingMs > MAX_TIMEOUT_MS) {
-        return;
-      }
-      timer = window.setTimeout(scheduleExpiry, remainingMs);
+      timer = window.setTimeout(scheduleExpiry, Math.min(remainingMs, MAX_TIMEOUT_MS));
     };
     scheduleExpiry();
     return () => {
@@ -1497,7 +1513,7 @@ function SpectatorPanel({
       purgeSpectatorOnTerminal('wiped');
       return;
     }
-    if (status === 'expired' || isTimestampExpired(expiresAt)) {
+    if (status === 'expired' || isTimestampExpired(expiresAtRef.current)) {
       purgeSpectatorOnTerminal('expired');
       return;
     }
@@ -1601,7 +1617,7 @@ function SpectatorPanel({
     // Closed, unexpired, unwiped rooms fetch retained transcript via one-shot history read (no live SSE).
     if (status === 'closed') {
       setTransport('closed');
-      if (!token || isTimestampExpired(expiresAt)) {
+      if (!token || isTimestampExpired(expiresAtRef.current)) {
         return;
       }
       const controller = new AbortController();
@@ -1660,7 +1676,7 @@ function SpectatorPanel({
       authHeaderMode,
       observe,
       onSnapshot,
-      expiresAt,
+      expiresAt: expiresAtRef.current,
       initialAfter: lastSeqRef.current,
       onMessages: (batch) => {
         void handleIncomingBatch(batch, true);
@@ -1738,7 +1754,6 @@ function SpectatorPanel({
     roomKey,
     status,
     wiped,
-    expiresAt,
     isTerminalNow,
     purgeSpectatorOnTerminal,
   ]);
@@ -2333,7 +2348,7 @@ function GuestInviteView({
           return;
         }
         if (res.role !== 'guest') {
-          sendTelemetry('join_link_submitted', { outcome: 'wrong_role' });
+          sendTelemetry('join_link_submitted', { outcome: 'wrong_role', errorCode: 'invalid_invite' });
         }
         if (res.wiped) {
           wipedForGenRef.current = inviteGeneration;
@@ -2504,6 +2519,19 @@ function GuestInviteView({
   const canUsePrompt = isVerifiedGuest && !isTerminal && (!needsTlsAck || tlsAcknowledged) &&
     (!isPqGuest || (showPqInviteGate && !pqHandshakeBusy));
 
+  // Losing an active PQ Guest tab discards the invite or one-shot handshake.
+  const warnOnUnload = isPqGuest && !externalPurged && !isTerminal &&
+    (showPqInviteGate || pqHandshakeBusy || Boolean(guestPqSession));
+  useEffect(() => {
+    if (!warnOnUnload) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [warnOnUnload]);
+
   const handleConnectPqBrowser = async () => {
     if (!showPqInviteGate || !roomStatus?.pqHostBundle || !invite.hostPin || pqConnectControllerRef.current) {
       return;
@@ -2583,10 +2611,7 @@ function GuestInviteView({
         setNowMs(Date.now());
         return;
       }
-      if (remainingMs > MAX_TIMEOUT_MS) {
-        return;
-      }
-      timer = window.setTimeout(schedule, remainingMs);
+      timer = window.setTimeout(schedule, Math.min(remainingMs, MAX_TIMEOUT_MS));
     };
     schedule();
     return () => {
@@ -2755,6 +2780,7 @@ function GuestInviteView({
       return {
         ...prev,
         ...patch,
+        expiresAt: latestExpiry(prev.expiresAt, patch.expiresAt),
         hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
         guestConnected: prev.guestConnected || Boolean(patch.guestConnected),
         messageCount: nextMessageCount,
@@ -3309,7 +3335,7 @@ function HostWatchView({
         }
         if (res.role !== 'host') {
           settledTerminalGenRef.current = watchGeneration;
-          sendTelemetry('join_link_submitted', { outcome: 'wrong_role' });
+          sendTelemetry('join_link_submitted', { outcome: 'wrong_role', errorCode: 'invalid_invite' });
           setWrongRole(true);
           setVerifiedForGen(false);
           setLoading(false);
@@ -3430,10 +3456,7 @@ function HostWatchView({
         setNowMs(Date.now());
         return;
       }
-      if (remainingMs > MAX_TIMEOUT_MS) {
-        return;
-      }
-      timer = window.setTimeout(schedule, remainingMs);
+      timer = window.setTimeout(schedule, Math.min(remainingMs, MAX_TIMEOUT_MS));
     };
     schedule();
     return () => {
@@ -3485,6 +3508,7 @@ function HostWatchView({
       return {
         ...prev,
         ...patch,
+        expiresAt: latestExpiry(prev.expiresAt, patch.expiresAt),
         hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
         guestConnected: prev.guestConnected || Boolean(patch.guestConnected),
         messageCount: nextMessageCount,
@@ -3909,7 +3933,7 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
       <article className="handoff-card mcp-card" data-testid="mcp-setup-card">
         <div className="card-top-row">
           <span className="step-badge">{t.mcpSetupBadge}</span>
-          <span className="fragment-chip">npx -y ttlroom-mcp@0.2.2</span>
+          <span className="fragment-chip">npx -y {MCP_PACKAGE}</span>
         </div>
 
         <h2 className="card-title">{t.mcpSetupTitle}</h2>
@@ -4143,6 +4167,25 @@ function PqHostSetup({ locale, ttlMinutes, direction, topic, onMcpLink }: {
       </ol>
     </section>
   );
+}
+
+// A closed PQ Host can still need the RAM-only keys to decrypt its final transcript.
+export function usePqHostUnloadGuard(
+  host: Pick<HostSession, 'encryptionMode' | 'wiped'> | null,
+  status: RoomStatus,
+  hasKeys: boolean,
+) {
+  const warn = host?.encryptionMode === 'pq_e2ee' && !host.wiped &&
+    (status === 'open' || status === 'active' || (status === 'closed' && hasKeys));
+  useEffect(() => {
+    if (!warn) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [warn]);
 }
 
 export function App() {
@@ -4410,7 +4453,7 @@ export function App() {
     ) {
       window.history.replaceState(
         activeGuestInvite?.encryptionMode === 'pq_e2ee' ? PQ_GUEST_HISTORY_STATE
-          : activeGuestInvite || activeHostWatch ? IMPORTED_ROOM_HISTORY_STATE : null,
+          : activeHostWatch ? HOST_WATCH_HISTORY_STATE : activeGuestInvite ? IMPORTED_ROOM_HISTORY_STATE : null,
         '',
         window.location.pathname,
       );
@@ -4757,7 +4800,7 @@ export function App() {
         }
         window.history.replaceState(
           parsed?.kind === 'guest' && parsed.invite.encryptionMode === 'pq_e2ee'
-            ? PQ_GUEST_HISTORY_STATE : parsed ? IMPORTED_ROOM_HISTORY_STATE : null,
+            ? PQ_GUEST_HISTORY_STATE : parsed?.kind === 'host_watch' ? HOST_WATCH_HISTORY_STATE : parsed ? IMPORTED_ROOM_HISTORY_STATE : null,
           '', nextPath,
         );
       } else {
@@ -4987,6 +5030,8 @@ export function App() {
     ? 'expired'
     : hostSession?.status ?? 'open';
 
+  usePqHostUnloadGuard(hostSession, hostEffectiveStatus, Boolean(pqHostPendingRef.current || hostPqSession));
+
   const guestCountdown = guestStatusSnapshot && !guestStatusSnapshot.wiped
     ? formatCountdown(guestStatusSnapshot.expiresAt, nowMs)
     : null;
@@ -5067,10 +5112,7 @@ export function App() {
         setNowMs(Date.now());
         return;
       }
-      if (remainingMs > MAX_TIMEOUT_MS) {
-        return;
-      }
-      timer = window.setTimeout(schedule, remainingMs);
+      timer = window.setTimeout(schedule, Math.min(remainingMs, MAX_TIMEOUT_MS));
     };
     schedule();
     return () => {
@@ -5296,54 +5338,6 @@ export function App() {
     hostWatchEffectiveStatus,
     hostWatchDeadlineExpired,
     scrubHostWatchCredentials,
-  ]);
-
-  // Warn on tab reload/close while an active Host, Host Watch+Burn, OR Guest room is open (Fable P1-6)
-  useEffect(() => {
-    const isHostOpen = Boolean(
-      hostSession &&
-        !hostSession.wiped &&
-        (hostEffectiveStatus === 'open' || hostEffectiveStatus === 'active' ||
-          // A closed PQ room may still hold keys for the final transcript until Burn or expiry.
-          (hostSession.encryptionMode === 'pq_e2ee' && hostEffectiveStatus === 'closed' &&
-            (pqHostPendingRef.current || hostPqSession))),
-    );
-    const isGuestActive = Boolean(
-      routeRoomId &&
-        activeGuestInvite &&
-        activeGuestInvite.roomId === routeRoomId &&
-        !guestStatusSnapshot?.wiped &&
-        (guestEffectiveStatus === 'open' || guestEffectiveStatus === 'active'),
-    );
-    const isHostWatchActive = Boolean(
-      routeRoomId &&
-        activeHostWatch &&
-        activeHostWatch.roomId === routeRoomId &&
-        isHostWatchVerified &&
-        !hostWatchStatusSnapshot?.wiped &&
-        (hostWatchEffectiveStatus === 'open' || hostWatchEffectiveStatus === 'active'),
-    );
-    if (!isHostOpen && !isGuestActive && !isHostWatchActive) {
-      return;
-    }
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [
-    hostSession,
-    hostEffectiveStatus,
-    hostPqSession,
-    routeRoomId,
-    activeGuestInvite,
-    guestStatusSnapshot?.wiped,
-    guestEffectiveStatus,
-    activeHostWatch,
-    isHostWatchVerified,
-    hostWatchStatusSnapshot?.wiped,
-    hostWatchEffectiveStatus,
   ]);
 
   const effectivePromptBaseUrl = useMemo(() => getEffectiveApiOrigin(getCurrentOrigin()), []);
@@ -5686,12 +5680,23 @@ export function App() {
     }
   };
 
+  // Single-line inputs otherwise concatenate prompt lines and corrupt the fragment.
+  const handleJoinPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text/plain');
+    if (!/[\r\n]/.test(text)) return;
+    e.preventDefault();
+    e.currentTarget.setRangeText(text.replace(/[\r\n]+/g, ' '), e.currentTarget.selectionStart ?? 0,
+      e.currentTarget.selectionEnd ?? 0, 'end');
+    setJoinLinkError(null);
+  };
+
   const handleJoinSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const rawLink = joinInputRef.current?.value ?? '';
     const parsed = parseJoinLinkInput(rawLink, allowedJoinOrigins);
     if (!parsed.ok) {
       sendTelemetry('join_link_submitted', {
+        errorCode: 'invalid_invite',
         outcome: parsed.error === 'foreign_origin' ? 'foreign_origin' : 'invalid',
       });
       setJoinLinkError(t.joinLinkErrors[parsed.error]);
@@ -5700,6 +5705,7 @@ export function App() {
     }
 
     sendTelemetry('join_link_submitted', { outcome: 'accepted' });
+    if (showingGuestRecovery) sendTelemetry('guest_reload_recovery_resolved', { role: recoveryRole, outcome: 'reimported' });
 
     // Clear uncontrolled input immediately on acceptance; NEVER leak #fragment to server/history.
     if (joinInputRef.current) {
@@ -5727,7 +5733,7 @@ export function App() {
     if (typeof window !== 'undefined') {
       window.history.replaceState(
         parsed.kind === 'guest' && parsed.invite.encryptionMode === 'pq_e2ee'
-          ? PQ_GUEST_HISTORY_STATE : IMPORTED_ROOM_HISTORY_STATE,
+          ? PQ_GUEST_HISTORY_STATE : parsed.kind === 'host_watch' ? HOST_WATCH_HISTORY_STATE : IMPORTED_ROOM_HISTORY_STATE,
         '', parsed.cleanPath,
       );
     }
@@ -5767,7 +5773,7 @@ export function App() {
           status: patch.status ?? prev.status,
           closeReason: patch.closeReason !== undefined ? patch.closeReason : prev.closeReason,
           wiped: typeof patch.wiped === 'boolean' ? prev.wiped || patch.wiped : prev.wiped,
-          expiresAt: patch.expiresAt ?? prev.expiresAt,
+          expiresAt: latestExpiry(prev.expiresAt, patch.expiresAt),
           maxTurns: patch.maxTurns ?? prev.maxTurns,
           messageCount: nextMessageCount,
           hostConnected: prev.hostConnected || Boolean(patch.hostConnected),
@@ -5910,7 +5916,7 @@ export function App() {
               expiresAt: new Date().toISOString(),
               encryptionMode: activeHostWatch.encryptionMode,
               direction: 'discuss',
-              maxTurns: 20,
+              maxTurns: 200,
               messageCount: 0,
               hostConnected: false,
               guestConnected: false,
@@ -6260,6 +6266,8 @@ export function App() {
   }, [inMcpPage, inAnyRoom, routeRoomId, locale, theme]);
 
   // Emit guest_reload_recovery_shown when bare /r/<roomId> or post-join reload recovery is displayed
+  const recoveryRole = typeof window !== 'undefined' && window.history.state?.hostWatch === true
+    ? 'host_watch' : 'guest';
   const showingGuestRecovery = Boolean(
     routeRoomId && !inGuestRoom && !inHostWatchRoom && guestEntryErrorKind === 'missing_fragment',
   );
@@ -6269,12 +6277,12 @@ export function App() {
       return;
     }
     const reason = guestJoinedInTab ? 'reload' : 'bare_path';
-    const key = `${routeRoomId ?? ''}:${reason}`;
+    const key = `${routeRoomId ?? ''}:${reason}:${recoveryRole}`;
     if (recoveryTrackedKeyRef.current !== key) {
       recoveryTrackedKeyRef.current = key;
-      sendTelemetry('guest_reload_recovery_shown', { reason });
+      sendTelemetry('guest_reload_recovery_shown', { reason, role: recoveryRole });
     }
-  }, [showingGuestRecovery, routeRoomId, guestJoinedInTab]);
+  }, [showingGuestRecovery, routeRoomId, guestJoinedInTab, recoveryRole]);
 
   // Fable P1-4: Auto-select contextual Guide tab when entering Guest view or opening Join panel.
   const isGuestContext = Boolean(inGuestRoom || (routeRoomId && !inHostWatchRoom) || joinOpen);
@@ -6889,6 +6897,7 @@ export function App() {
                       <input
                         id="join-link-input"
                         ref={joinInputRef}
+                        onPaste={handleJoinPaste}
                         type="text"
                         defaultValue=""
                         className="ttl-input"
@@ -6918,7 +6927,10 @@ export function App() {
                 <button
                   type="button"
                   className="btn-pill-ghost"
-                  onClick={performResetToLanding}
+                  onClick={() => {
+                    sendTelemetry('guest_reload_recovery_resolved', { role: recoveryRole, outcome: 'dismissed' });
+                    performResetToLanding();
+                  }}
                   data-testid="guest-invalid-home-btn"
                 >
                   {t.createYourOwnRoom}
@@ -7414,6 +7426,7 @@ export function App() {
                       <input
                         id="join-link-input"
                         ref={joinInputRef}
+                        onPaste={handleJoinPaste}
                         type="text"
                         defaultValue=""
                         className="ttl-input"

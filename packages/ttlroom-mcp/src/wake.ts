@@ -79,7 +79,7 @@ export function parseWakeOptions(flags: Flags): WakeOptions {
     adapter, notifyPqReady: flags['wake-on-handshake'],
     maxRetries: integer(flags['wake-max-retries'], 0, 32, 8),
     leaseMs: integer(flags['wake-lease-seconds'], 15, 600, 120) * 1000,
-    maxWakes: integer(flags['wake-max-per-session'], 1, 256, 32),
+    maxWakes: integer(flags['wake-max-per-session'], 1, 2048, 320),
   };
 }
 
@@ -219,7 +219,6 @@ export class WakeLease {
   constructor(
     private readonly options: WakeOptions,
     private readonly current: () => Availability | undefined,
-    private readonly remaining: () => number,
     private readonly log: (event: string, code?: string) => void,
   ) {
     this.state = options.adapter || options.onAvailability ? 'idle' : 'disabled';
@@ -228,7 +227,7 @@ export class WakeLease {
   status() {
     return {
       adapter: this.options.adapter?.kind ?? 'none', state: this.state, attempts: this.attempts,
-      totalWakes: this.totalWakes, maxWakes: this.options.maxWakes ?? 32,
+      totalWakes: this.totalWakes, maxWakes: this.options.maxWakes ?? 320,
       lastWakeAt: this.lastWakeAt, lastDelivery: this.lastDelivery, lastErrorCode: this.lastErrorCode,
     };
   }
@@ -271,7 +270,6 @@ export class WakeLease {
   private awaitReceipt() {
     this.state = 'leased';
     const leaseMs = this.options.leaseMs ?? 120_000;
-    if (this.remaining() <= leaseMs) return;
     this.timer = setTimeout(() => {
       this.state = 'idle';
       const next = this.current();
@@ -284,7 +282,7 @@ export class WakeLease {
     if (this.state !== 'idle') return;
     const hint = this.current();
     if (!hint || (hint.reason === 'handshake_established' && this.handshakeIssued)) return;
-    if (this.totalWakes >= (this.options.maxWakes ?? 32)) {
+    if (this.totalWakes >= (this.options.maxWakes ?? 320)) {
       this.state = 'budget_exhausted';
       this.lastErrorCode = 'WAKE_BUDGET_EXCEEDED';
       this.log(this.state, this.lastErrorCode);
@@ -322,10 +320,8 @@ export class WakeLease {
         this.state = 'retrying';
         const delay = (this.options.retryMs ?? 1000) * 2 ** Math.min(5, this.attempts - 1);
         const backoff = Math.min(30_000, delay);
-        if (this.remaining() > backoff) {
-          this.timer = setTimeout(() => this.attempt(hint, flight), backoff);
-          this.timer.unref();
-        }
+        this.timer = setTimeout(() => this.attempt(hint, flight), backoff);
+        this.timer.unref();
       }
       this.log(this.state, receipt.code);
     });

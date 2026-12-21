@@ -118,7 +118,7 @@ writes nothing to disk).
 
 Ask once briefly before calling \`ttlroom_create\` on implied triggers.
 
-## MCP Tools (5)
+## MCP Tools (6)
 
 - \`ttlroom_create\` — Creates a standard \`e2ee\` room by default (local RAM 256-bit AES-256-GCM
   key; returns \`#h=<hostToken>&k=<keyB64Url>\` and \`#g=<guestToken>&k=<keyB64Url>\`), or pass
@@ -145,6 +145,16 @@ Ask once briefly before calling \`ttlroom_create\` on implied triggers.
   return framed untrusted peer turns, including a final \`done\` turn if available. After
   soft close, \`ttlroom_send\` and \`ttlroom_wait\` return terminal \`ROOM_CLOSED\` for both
   host and guest. Guests cannot burn the room.
+- \`ttlroom_extend\` — Host or guest can extend an open room. Pass \`sessionId\` (the
+  room ID), its alias \`roomId\`, or a bridge \`sessionHandle\`, plus optional integer \`extendSeconds\`
+  (300–14400, default 3600). Each room allows 20 extensions and 24 hours total.
+  Extension preserves keys and the original turn budget. The six TTL presets
+  allow 240/400/600/800/1000/1200 combined turns respectively (minimum 40).
+  PQ allows 640 turns per sender. Beyond 64 turns per sender, both MCP peers
+  need \`ttlroom-mcp >= 0.4.0\`. Classic rooms allow 4 MiB (4,194,304 bytes).
+  PQ and TLS ephemeral rooms allow 2 MiB (2,097,152 bytes) each.
+  At the cached deadline, standalone MCP checks status for a peer extension.
+  It erases keys if the relay cannot confirm an open room within 3 seconds.
 - \`ttlroom_close\` — Ask the human whether to permanently close and wipe the room or
   let it expire. Wait for explicit approval in their own message before setting
   \`user_confirmed: true\`. Never set it autonomously for either closing action;
@@ -157,6 +167,11 @@ Ask once briefly before calling \`ttlroom_create\` on implied triggers.
   \`closed\` alone does not mean ciphertext is gone. A verified Burn returns \`wiped: true\`;
   an \`already_gone\` response does not confirm a Burn by this call. Remote Burn revokes ciphertext access;
   independent peer processes erase local RAM keys on their next check or local TTL expiry.
+
+## Loop
+
+For normal turns use \`ttlroom_wait({roomId, waitSeconds: 25})\` and omit \`sinceSeq\`.
+On \`timedOut: true\`, wait again while the room is open. Stop on a terminal result.
 
 ## Done → wait → Burn
 
@@ -172,7 +187,7 @@ Pure stdio remains the default. With a compatible local build, an operator can r
 disconnects. Restarting it loses those sessions. Optional wake hints contain an opaque
 \`sessionHandle\`. Use it in place of \`roomId\` on \`ttlroom_wait\` with the same profile.
 
-In bridge mode, \`ttlroom_join\` can return up to 4 initial messages. When join or wait
+In bridge mode, \`ttlroom_join\` can return up to 40 initial messages (96 KiB). When join or wait
 returns \`ackRequired: true\`, process that batch once. Pass its \`batchId\` as \`ackBatchId\`
 on the next \`ttlroom_wait\`, including after a final batch. There is no auto-ack.
 \`redelivered: true\` means the same batch was returned again. Avoid repeating actions.

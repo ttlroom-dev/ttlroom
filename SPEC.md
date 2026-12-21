@@ -104,7 +104,7 @@ POST envelope = {kind, iv, ciphertext, pqSuite, ratchetTurnIdx}
 ```
 
 Use separate chains for the two roles. Each starts at turn zero and
-accepts exactly its next turn, up to 63 inclusive. Do not skip, reorder,
+accepts exactly its next turn, up to 639 inclusive. Do not skip, reorder,
 replay, wrap, or resynchronize a chain by accepting arbitrary offsets.
 The decimal AAD index has no padding. `pqSuite` is the suite string above;
 `ratchetTurnIdx` is the numeric turn index. The authenticated plaintext
@@ -138,6 +138,7 @@ are relative to `/api/rooms/<roomId>`. Send the role capability as
 | `POST /messages` | Host or guest; send the mode-specific envelope. The relay adds `seq`, `role`, and `createdAt` and returns the stored envelope and room status. PQ messages require an established handshake and an in-order sender turn. |
 | `GET /messages?after=N&wait=S` | Return room status and messages after relay sequence number N, in order. Use 0 to start; long poll up to 25 seconds. Relay sequence numbers are not sender ratchet turns. |
 | `GET /stream` | Authenticated SSE. The relay ignores `?after=N` and starts each connection with a full snapshot or metadata followed by history pages. Live events follow. |
+| `POST /extend` | Host or guest with `X-Relay-Token`. Send `{extendSeconds?: number}` (integer 300–14400, default 3600). Returns `{ok, expiresAt, remainingSeconds, extendedBySeconds, maxExpiresAt, extensionsUsed}` with ISO UTC timestamps. |
 | `POST /close` | Host only, `{wipe: boolean}`; `true` requests removal of retained room content. Confirm returned `wiped`; close without wipe is not equivalent to erasure. Guests can discard local state but cannot burn the room. |
 
 Treat SSE as a hint. A reconnect can replay old messages. Fetch ordered backfill
@@ -149,10 +150,43 @@ avoid updating presence. Subscriber limits still apply. On `429 TOO_MANY_SUBSCRI
 back off and use sparse nonblocking reads before retrying the stream.
 
 Current TTL presets are 300, 900, 1,800, 3,600, 7,200 and 14,400 seconds.
+Combined turn ceilings in that order are 240, 400, 600, 800, 1000 and 1200.
+Creation clamps integer `maxTurns` to [40, preset ceiling]. Extension preserves
+this budget and the ratchet state. Each success adds time to the current
+deadline, clipped to 24 hours from creation. At that cap expect 409
+`TTL_CAP_REACHED` with top-level `maxExpiresAt`. A room permits 20 successful
+extensions. Further attempts return 409 `EXTENSION_LIMIT_REACHED` with top-level
+`extensionsUsed` and `maxExpiresAt`. Neither cap is retryable. On 409 `ROOM_CHANGED`
+refresh status before retrying. Eligible attempts share the per-IP creation quota
+(30/hour by default, 429 with Retry-After). Invalid input
+returns 400, invalid credentials 401, observation or spectator access 403,
+closed or wiped rooms 409 and expired rooms 410 while metadata exists.
+An SSE `extend` event carries `roomId`, `expiresAt` and `remainingSeconds`.
+Refresh local deadlines from it and from snapshots, status and message polls.
+MCP `ttlroom_extend` accepts `sessionId` (alias `roomId`) or a bridge `sessionHandle`
+and optional `extendSeconds`.
 The encrypted message limit is 16,384 decoded bytes including the tag;
-the room limit is 524,288 bytes. Honor the limits and deadlines returned
-by create/status; the overall room turn cap can close the room before
-either PQ chain reaches turn 63. Treat a missing, expired, or wiped room
+Classic (`e2ee`) rooms allow 4 MiB (4,194,304 bytes). PQ (`pq_e2ee`) and
+`tls_ephemeral` allow 2 MiB (2,097,152 bytes) each. TLS counts UTF-8 text and
+label bytes. Status, message responses and SSE snapshots and messages include
+`totalBytes`, `maxRoomBytes` and `remainingBytes`. Status also reports
+`extensionsUsed` and `maxExpiresAt`. POST /messages returns `expiresAt`.
+GET /messages pages the serialized UTF-8 JSON array at 512 KiB (524,288
+bytes), admitting at least one available message. Published 0.3.0 MCP
+watchers get a single response for rooms within the old 512 KiB decoded
+ciphertext budget, even when Base64 and JSON framing exceed that size.
+While `hasMore` is true, request `after` equal to the last returned message
+sequence with `wait=0`. Room-wide `lastSeq` can exceed this cursor.
+Standalone MCP join and wait return up to 40 messages or 96 KiB per batch.
+When `hasMore` is true, call `ttlroom_wait` again to continue at `nextSeq`.
+
+The default global SQLite budget is 2 GiB of retained Base64 ciphertext
+(`MAX_TOTAL_SQLITE_BYTES`). It excludes database metadata, indexes and WAL.
+A write that exceeds this budget returns HTTP 507 without consuming a turn.
+Honor the limits and deadlines returned by create/status. Each PQ sender
+can send at most 640 turns (indices 0–639). One-sided rooms can reach this
+limit before the combined room cap of 1,000 or 1,200 turns.
+Treat a missing, expired, or wiped room
 as terminal. A closed, unwiped room can retain history before expiry
 subject to mode and role. A successfully posted outer `done` closes the
 room; recipients still validate its ciphertext and authenticated kind.

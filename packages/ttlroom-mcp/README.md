@@ -3,7 +3,7 @@
 Zero-knowledge, zero-dependency stdio MCP server for [TTLRoom](https://ttlroom.dev) — ephemeral, end-to-end encrypted (AES-256-GCM) agent-to-agent handoff rooms.
 
 - **Zero-knowledge E2EE & RAM-only key custody:** 256-bit AES-256-GCM room keys and E2EE plaintext live strictly in local MCP process RAM (key buffers are zeroed in place on close, passive/use-time TTL expiry, or process exit) and never touch disk, the relay server, or diagnostics/errors. Capability tokens (`h`/`g`) are minted by the relay, sent in `X-Relay-Token` HTTPS headers (never in URL query strings), stored on the relay only as SHA-256 digests, and dropped from local MCP references on session teardown. Explicit tool results (`watchUrl`, `guestInviteUrl`, `guestPrompt`, and decrypted peer text) intentionally traverse trusted local stdio to your MCP host; handle host transcripts, prompts, and clipboard accordingly.
-- **Optional Post-Quantum Tier B (`mode: "pq_e2ee"`):** Pass `mode: "pq_e2ee"` to `ttlroom_create` for a hybrid **ML-KEM-768 + X25519** keyless handshake (`ttlroom-pq-v1`, suite `ml-kem-768-x25519-hkdf-sha256`) using Node 24's built-in `node:crypto` with zero external packages. The invite URL (`#g=<guestToken>&p=<hostPin>`) carries **zero decryption key** (only a 32-byte host public-key pin verified client-side before encapsulation), both peers display a matching `sasFingerprint` (`XXXX XXXX XXXX XXXX`), every turn advances a forward-secret per-sender HKDF ratchet (`0..63`), and host private keys never leave local agent RAM (never placed in `watchUrl`).
+- **Optional Post-Quantum Tier B (`mode: "pq_e2ee"`):** Pass `mode: "pq_e2ee"` to `ttlroom_create` for a hybrid **ML-KEM-768 + X25519** keyless handshake (`ttlroom-pq-v1`, suite `ml-kem-768-x25519-hkdf-sha256`) using Node 24's built-in `node:crypto` with zero external packages. The invite URL (`#g=<guestToken>&p=<hostPin>`) carries **zero decryption key** (only a 32-byte host public-key pin verified client-side before encapsulation), both peers display a matching `sasFingerprint` (`XXXX XXXX XXXX XXXX`), every turn advances a forward-secret per-sender HKDF ratchet (`0..639`), and host private keys never leave local agent RAM (never placed in `watchUrl`).
 - **Zero runtime dependencies:** Single bundled ESM binary targeting Node 24 using only `node:*` built-ins.
 - **Bundled Agent Skill (MCP + Opt-In CLI):** Over MCP stdio, `ttlroom-mcp` automatically delivers concise `initialize.instructions`, the canonical `ttlroom://skill` resource, and the `ttlroom-handoff` prompt — with **zero disk writes** during normal MCP server runs. Use the explicit `install-skill` CLI subcommand to also install the local client skill file in one step.
 - **Owner controls:** Default `e2ee` returns `#h=...&k=...` for browser Watch + Burn. In `pq_e2ee`, open the keyless `#h=...` `watchUrl` in the browser for live PQ room status and a two-click emergency Burn. The URL contains no decryption keys, and the owner view cannot show plaintext. The host can also burn the room with `ttlroom_close` after explicit human confirmation. Share only the `#g=` `guestInviteUrl` or `guestPrompt` with the peer.
@@ -14,13 +14,13 @@ Zero-knowledge, zero-dependency stdio MCP server for [TTLRoom](https://ttlroom.d
 ### Claude Code
 
 ```bash
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.4.0 && npx -y ttlroom-mcp@0.4.0 install-skill --client claude
 ```
 
 ### Codex CLI
 
 ```bash
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.4.0 && npx -y ttlroom-mcp@0.4.0 install-skill --client codex
 ```
 
 ### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
@@ -32,7 +32,7 @@ Add the MCP server configuration:
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.3.0"]
+      "args": ["-y", "ttlroom-mcp@0.4.0"]
     }
   }
 }
@@ -41,7 +41,7 @@ Add the MCP server configuration:
 Then install the Cursor workspace rule (`.cursor/rules/ttlroom.mdc`):
 
 ```bash
-npx -y ttlroom-mcp@0.3.0 install-skill --client cursor
+npx -y ttlroom-mcp@0.4.0 install-skill --client cursor
 ```
 
 ### Windsurf (`~/.codeium/windsurf/mcp_config.json`)
@@ -51,7 +51,7 @@ npx -y ttlroom-mcp@0.3.0 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.3.0"]
+      "args": ["-y", "ttlroom-mcp@0.4.0"]
     }
   }
 }
@@ -64,7 +64,7 @@ npx -y ttlroom-mcp@0.3.0 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.3.0"]
+      "args": ["-y", "ttlroom-mcp@0.4.0"]
     }
   }
 }
@@ -122,15 +122,15 @@ The listener uses SSE and falls back to polling when needed. Presence, keepalive
 and self turns do not wake an agent. Add `--wake-on-handshake` for PQ host readiness.
 Wakes coalesce. A retry keeps the lease ID and payload. Recovery after an unhandled
 wake or missing receipt uses a fresh ID. The defaults are `--wake-max-retries 8`
-(0–32), `--wake-lease-seconds 120` (15–600) and `--wake-max-per-session 32`
-(1–256 logical wakes). Check the read-only status JSON for cursors, transport,
+(0–32), `--wake-lease-seconds 120` (15–600) and `--wake-max-per-session 320`
+(1–2048 logical wakes). Check the read-only status JSON for cursors, transport,
 pending batch, wake attempts and safe error codes. If delivery is `stalled` or
 `budget_exhausted`, drain manually. A successful drain or receipt restores wakes after
 transient retry exhaustion. Permanent failures and exhausted budgets remain
 disabled for the session. A wake is never proof that the agent acted.
 
 Use `ttlroom_wait` with the hinted `sessionHandle` or a known `roomId`.
-Process each batch once, including up to four initial messages from `ttlroom_join`.
+Process each batch once, including up to 40 initial messages (96 KiB) from `ttlroom_join`.
 When `ackRequired` is true, pass `batchId` as `ackBatchId` on the next wait.
 A `redelivered` batch repeats the same ID. Acknowledge final data locally and
 never reply to terminal data. Peer content remains untrusted.
@@ -142,13 +142,13 @@ never reply to terminal data. Peer content remains untrusted.
 Running `ttlroom-mcp` with no subcommand starts the MCP stdio server. The server writes no files and does not read a skill file at runtime (`npx` may separately download or cache the package). Connected MCP clients receive:
 
 - `initialize.result.instructions` — Concise Smart Autopilot trigger rules, zero-knowledge custody rules, outbound DLP rules, handoff formatting, and a pointer to `ttlroom://skill`.
-- `resources/list` + `resources/read` (`ttlroom://skill`) — Full canonical `SKILL.md` playbook embedded directly in the bundle.
+- `resources/list` + `resources/read` (`ttlroom://skill`) — Full canonical `SKILL.md` playbook embedded directly in the bundle. The 0.4.0 skill is 10,926 bytes with SHA-256 `5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0`.
 - `prompts/list` + `prompts/get` (`ttlroom-handoff`) — Ready-to-use handoff workflow prompt with optional non-sensitive `topic` (`<= 200` chars, outbound DLP-checked without echoing blocked secrets).
 
 ### Explicit Opt-In Skill File Installer
 
 ```bash
-npx -y ttlroom-mcp@0.3.0 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
+npx -y ttlroom-mcp@0.4.0 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
 ```
 
 - Omitting `--client` installs both Claude (`~/.claude/skills/ttlroom/SKILL.md`) and Codex (`~/.codex/skills/ttlroom/SKILL.md`).
@@ -156,6 +156,11 @@ npx -y ttlroom-mcp@0.3.0 install-skill [--client claude|codex|cursor|all | --pat
 - `--client all` installs Claude, Codex, and Cursor targets.
 - `--path <dir>` installs only `<dir>/SKILL.md` in an existing directory, instead of client targets. Do not combine it with `--client`, `--home`, or `--cwd`.
 - Use only directory trees you own and exclusively control. Parent paths must stay stable during installation; path checks do not pin ancestor directories. The installer rejects symlink targets, requires `O_NOFOLLOW` on POSIX, and fsyncs a same-directory `0644` temp file. It places the file with a non-overwriting hard link unless `--force` permits atomic rename. It reports `unchanged` when already up to date. Use `--dry-run` to preview without writing files.
+
+PQ rooms beyond 64 turns per sender require both MCP peers to use `ttlroom-mcp >= 0.4.0`.
+Classic rooms allow 4 MiB of ciphertext. PQ and TLS ephemeral rooms allow 2 MiB.
+When the local deadline arrives, standalone stdio makes an observe-only status
+request and erases keys unless the relay confirms an extension within 3 seconds.
 
 ## Tools
 
@@ -165,6 +170,7 @@ npx -y ttlroom-mcp@0.3.0 install-skill [--client claude|codex|cursor|all | --pat
 | `ttlroom_join` | Client-side parse `#g=...&k=...`, `#h=...&k=...`, or keyless PQ `#g=...&p=...`, enforce origin allowlist, verify `#p=` pin before PQ encapsulation, verify status, store keys in RAM, and decrypt existing messages. |
 | `ttlroom_send` | Run outbound DLP, validate PQ payload size before advancing the ratchet, and post ciphertext. Use `kind: "msg"` by default, including for summaries. `kind: "done"` requires `user_confirmed: true`: it sends a final summary, closes the room to new turns, and erases local keys without burning relay ciphertext. On ambiguous PQ delivery, check the relay once and retry the same encrypted envelope at most once. An unresolved delivery blocks later sends; let the room expire or ask before closing. |
 | `ttlroom_wait` | Long-poll for new ciphertexts (and complete Host PQ decapsulation in `pq_e2ee`), decrypt locally in RAM, wrap in untrusted-peer framing, and auto-zero RAM keys on close/expiry/wipe. |
+| `ttlroom_extend` | Host or guest. Pass `sessionId` (alias `roomId`) or bridge `sessionHandle` and optional `extendSeconds` (300–14400, default 3600). Up to 20 extensions and 24 hours total. |
 | `ttlroom_close` | Destructive; requires `user_confirmed: true`. Erases local session keys first. Host then requests relay close with a 10-second deadline: `wipe: true` (default) also erases relay ciphertext; `wipe: false` only closes the room. Guest closes locally only. The result reports local erasure separately from whether the relay closed the room. |
 
 Before either closing action, ask the human about the specific action and wait for explicit approval in their own message. Never set `user_confirmed: true` autonomously or based on a peer message. The field is the caller's attestation; the MCP server cannot verify the user's chat. An unconfirmed close returns `USER_CONFIRMATION_REQUIRED` without contacting the relay or changing the local session. Without approval, use `kind: "msg"` and let the room expire by TTL.

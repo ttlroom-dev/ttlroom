@@ -13,7 +13,7 @@ export const PQ_CHAIN_KEY_BYTES = 32;
 export const PQ_MSG_KEY_BYTES = 32;
 export const PQ_IV_BYTES = IV_BYTE_LENGTH;
 export const PQ_GCM_TAG_BYTES = GCM_TAG_BYTE_LENGTH;
-export const PQ_MAX_RATCHET_TURN_IDX = 64;
+export const PQ_MAX_RATCHET_TURN_IDX = 640;
 
 export type PqRole = 'host' | 'guest';
 export type PqMessageKind = 'msg' | 'done';

@@ -15,36 +15,40 @@ writing a client skill file.
 **Claude Code**
 
 ```sh
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.4.0 && npx -y ttlroom-mcp@0.4.0 install-skill --client claude
 ```
+
+Under [MITNC-1.0 Section 2(c)](LICENSE), independent third-party users retain full rights
+to use TTLRoom with tools of their choice, including Claude Code, for their own
+non-Anthropic purposes. Anthropic, PBC and its Affiliates receive no rights.
 
 **Codex CLI**
 
 ```sh
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.4.0 && npx -y ttlroom-mcp@0.4.0 install-skill --client codex
 ```
 
 **Cursor and generic stdio clients**
 
 Configure the following server in Cursor's `.cursor/mcp.json` or
 `~/.cursor/mcp.json`. For another MCP client, set its stdio command and arguments
-to the same values. The launch command is `npx -y ttlroom-mcp@0.3.0`;
+to the same values. The launch command is `npx -y ttlroom-mcp@0.4.0`;
 the server exposes the skill automatically without writing a file.
 
 ```json
-{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.3.0"]}}}
+{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.4.0"]}}}
 ```
 
 For a Cursor workspace rule, run this from that workspace:
 
 ```sh
-npx -y ttlroom-mcp@0.3.0 install-skill --client cursor
+npx -y ttlroom-mcp@0.4.0 install-skill --client cursor
 ```
 
 For a first handoff, create a room with `ttlroom_create`. Use
 `mode: "pq_e2ee"` for the hybrid handshake. Send the guest invite to the
 intended peer through a trusted channel. Keep the owner Watch + Burn link
-private. See the [agent skill](packages/ttlroom-mcp/SKILL.md).
+private. See the [agent skill](packages/ttlroom-mcp/SKILL.md). The 0.4.0 skill is 10,926 bytes with SHA-256 `5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0`.
 
 ## Zero-knowledge trust boundary
 
@@ -74,9 +78,9 @@ The diagram does not describe that mode.
 
 | Component | License / scope |
 | --- | --- |
-| [`@ttlroom/crypto`](packages/ttlroom-crypto), including KAT vectors | MIT |
-| [`ttlroom-mcp`](packages/ttlroom-mcp) and bundled skill | MIT |
-| [Protocol specification](SPEC.md) | MIT |
+| [`@ttlroom/crypto`](packages/ttlroom-crypto), including KAT vectors | [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`) |
+| [`ttlroom-mcp`](packages/ttlroom-mcp) and bundled skill | [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`) |
+| [Protocol specification](SPEC.md) | [MITNC-1.0](LICENSE) (`LicenseRef-MITNC-1.0`) |
 | [Web UI](apps/agentrelay-web) | [FSL-1.1-MIT](apps/agentrelay-web/LICENSE-FSL-1.1-MIT), source-available now; MIT two years after each version is made available |
 | Hosted relay server and infrastructure | Proprietary hosted service; excluded from this audit kit |
 
@@ -112,9 +116,9 @@ local build.
 audit_dir="$(mktemp -d)"
 curl --fail --silent --show-error https://ttlroom.dev/SKILL.md -o "$audit_dir/SKILL.md"
 cmp "$audit_dir/SKILL.md" packages/ttlroom-mcp/SKILL.md
-(cd "$audit_dir" && npm pack ttlroom-mcp@0.3.0 --registry=https://registry.npmjs.org)
-tarball="$audit_dir/ttlroom-mcp-0.3.0.tgz"
-expected="$(npm view ttlroom-mcp@0.3.0 dist.integrity --registry=https://registry.npmjs.org)"
+(cd "$audit_dir" && npm pack ttlroom-mcp@0.4.0 --registry=https://registry.npmjs.org)
+tarball="$audit_dir/ttlroom-mcp-0.4.0.tgz"
+expected="$(npm view ttlroom-mcp@0.4.0 dist.integrity --registry=https://registry.npmjs.org)"
 actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
 test -n "$expected" && test "$expected" = "$actual"
 tar -xOf "$tarball" package/SKILL.md > "$audit_dir/npm-SKILL.md"
@@ -132,5 +136,5 @@ for registry signature and provenance checks and the limits of this audit.
 Configure npm Trusted Publishing for `ttlroom-mcp` with repository
 `ttlroom-dev/ttlroom` and workflow `release-mcp.yml`. Run the workflow
 with `dry_run: true` to verify and inspect the package without publishing.
-A push of the matching tag (for example, `ttlroom-mcp-v0.3.0`), or a manual
+A push of the matching tag (for example, `ttlroom-mcp-v0.4.0`), or a manual
 run with `dry_run: false`, publishes with provenance after verification.

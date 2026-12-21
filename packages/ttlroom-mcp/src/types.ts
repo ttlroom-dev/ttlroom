@@ -1,7 +1,7 @@
 import { PQ_SUITE_ID, type PqCryptoErrorCode } from '@ttlroom/crypto';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.3.0';
+export const MCP_SERVER_VERSION = '0.4.0';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 
@@ -135,6 +135,7 @@ export interface CreateRoomApiResponse {
 }
 
 export interface RoomStatusApiResponse {
+  remainingBytes?: number;
   roomId: string;
   status: RoomStatus;
   closeReason: string | null;
@@ -164,6 +165,8 @@ export interface CompletePqHandshakeApiResponse {
 }
 
 export interface PostMessageApiResponse {
+  expiresAt?: string;
+  remainingBytes?: number;
   message: WireE2eeMessage;
   status: RoomStatus;
   closeReason: string | null;
@@ -173,6 +176,11 @@ export interface PostMessageApiResponse {
 }
 
 export interface PollMessagesApiResponse {
+  hasMore?: boolean;
+  remainingBytes?: number;
+  expiresAt?: string;
+  pqHandshakeState?: PqHandshakeState;
+  pqGuestBundle?: PqGuestBundle | null;
   roomId: string;
   status: RoomStatus;
   closeReason: string | null;
@@ -202,6 +210,7 @@ export interface Availability {
 }
 
 export interface RoomSession {
+  remainingBytes?: number;
   finalTurnOnly?: boolean;
   owner?: { sessionHandle: string; guestInviteUrl?: string; watcher?: import('./watcher.js').RoomWatcher };
   roomId: string;
@@ -220,4 +229,32 @@ export interface RoomSession {
   expiresAt: string;
   expiresAtMs: number;
   closed: boolean;
+  closeReason?: string | null;
+}
+
+export const emptyWait = { timedOut: true, nextAction: 'Call ttlroom_wait again without sinceSeq.' };
+
+export function terminalFields(status: RoomStatus | 'access_lost', wiped = false, raw?: unknown) {
+  if (status === 'open' && !wiped) return undefined;
+  const terminal = { terminal: true, retryable: false, wiped: false };
+  if (status === 'access_lost') return {
+    ...terminal, reason: 'RELAY_ACCESS_LOST', closeReason: null,
+    hint: 'ROOM_EXPIRED_OR_PURGED is possible. Do not retry. Verify the invite or request a fresh one.',
+  };
+  if (status === 'expired') return {
+    ...terminal, wiped: wiped === true, reason: 'ROOM_EXPIRED', closeReason: 'expired',
+    hint: 'The room expired. Start a new room to continue.',
+  };
+  if (wiped) return {
+    ...terminal, wiped: true, reason: 'ROOM_WIPED', closeReason: 'burn',
+    hint: 'The relay confirmed the wipe. Start a new room to continue.',
+  };
+  const closeReason = typeof raw === 'string' && /^(turn_limit|(?:done|closed)_by_(?:host|guest))$/.test(raw)
+    ? raw : null;
+  return {
+    ...terminal, closeReason, reason: closeReason === 'turn_limit' ? 'TURN_LIMIT_REACHED' : 'ROOM_CLOSED',
+    hint: closeReason === 'turn_limit'
+      ? 'Turn limit reached. Start a new room to continue.'
+      : 'The dialogue is closed. Ciphertext may remain until TTL expiry or a confirmed wipe.',
+  };
 }

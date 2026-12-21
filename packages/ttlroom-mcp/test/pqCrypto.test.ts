@@ -443,7 +443,7 @@ describe('ttlroom-pq-v1 native Node 24 ML-KEM-768 + X25519 & HKDF ratchet', () =
     });
     expect(hostDec0).toEqual({ text: 'guest reply 0', agentLabel: 'guest-agent', kind: 'done' });
 
-    // Enforce ratchet turn limit 0..63 (64th send rejected)
+    // Enforce ratchet turn limit 0..639 (641st send rejected)
     hostRatchet.nextHostTurnIdx = PQ_MAX_RATCHET_TURN_IDX;
     let limitErr: unknown;
     try {

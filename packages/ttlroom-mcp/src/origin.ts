@@ -180,7 +180,7 @@ export function parseInviteUrl(
     return {
       ok: false,
       code: 'UNTRUSTED_ORIGIN',
-      message: `Origin ${parsed.origin} is not in the TTLRoom allowlist`,
+      message: 'Invite origin is not in the TTLRoom allowlist',
     };
   }
 

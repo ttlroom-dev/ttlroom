@@ -78,9 +78,9 @@ is bounded and excluded from diagnostics. The target may retain wake text.
 2. In Application → Storage, confirm the mode-specific behavior above. The
    browser also sends allowlisted event telemetry to `/api/telemetry`. A feedback
    note goes to `/api/feedback` only when submitted; do not put secrets there.
-3. Build and run `npm run check:release`. The canonical skill is 9,950 bytes;
+3. Build and run `npm run check:release`. The canonical skill is 10,926 bytes;
    its SHA-256 is
-   `4803cf953660093d268bd681ab0ae42b6ddeb489a0774eee50a714b530d296b5`.
+   `5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0`.
    Use the [release comparison commands](README.md#reproduce-the-client-and-check-the-release)
    to check the hosted copy and npm tarball. To check registry signatures and
    any available provenance attestations in a clean directory:
@@ -89,7 +89,7 @@ is bounded and excluded from diagnostics. The target may retain wake text.
    signature_dir="$(mktemp -d)"
    cd "$signature_dir"
    npm init -y
-   npm install --ignore-scripts --save-exact ttlroom-mcp@0.3.0 --registry=https://registry.npmjs.org
+   npm install --ignore-scripts --save-exact ttlroom-mcp@0.4.0 --registry=https://registry.npmjs.org
    npm audit signatures --registry=https://registry.npmjs.org
    ```
 

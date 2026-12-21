@@ -2936,10 +2936,9 @@ pre:focus-visible,
   min-width: 0;
 }
 
-.feedback-note-input {
+.feedback-note-input,
+.feedback-contact-input {
   width: 100%;
-  min-height: 64px;
-  max-height: 140px;
   padding: 10px 12px;
   border-radius: 14px;
   border: 1px solid var(--ttl-input-border);
@@ -2948,9 +2947,20 @@ pre:focus-visible,
   font-family: var(--ttl-font-sans);
   font-size: 13px;
   line-height: 1.45;
+}
+
+.feedback-note-input {
+  min-height: 64px;
+  max-height: 140px;
   resize: vertical;
 }
 
+.feedback-contact-label {
+  color: var(--ttl-muted);
+  font-size: 12px;
+}
+
+.feedback-contact-input::placeholder,
 .feedback-note-input::placeholder {
   color: var(--ttl-muted);
 }

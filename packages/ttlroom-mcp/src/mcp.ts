@@ -113,9 +113,17 @@ export class TTLRoomMcpServer {
   constructor(options: McpServerOptions = {}) {
     this.executor = new TTLRoomToolExecutor(options);
     this.toolDefinitions = !options.executeTool ? TTLROOM_TOOL_DEFINITIONS : TTLROOM_TOOL_DEFINITIONS.map(tool => {
+      if (tool.name === 'ttlroom_extend') return {
+        ...tool,
+        description: tool.description + ' In bridge mode a sessionHandle may replace either identifier.',
+        inputSchema: { ...tool.inputSchema, properties: {
+          ...(tool.inputSchema.properties as Record<string, unknown>),
+          sessionHandle: { type: 'string', minLength: 1 },
+        } },
+      };
       if (tool.name === 'ttlroom_join') return {
         ...tool,
-        description: tool.description + ' The initial drain returns up to 4 messages. If it returns a batchId, pass it as ackBatchId on the next ttlroom_wait after processing them.',
+        description: tool.description + ' The initial drain returns up to 40 messages. If it returns a batchId, pass it as ackBatchId on the next ttlroom_wait after processing them.',
       };
       if (tool.name !== 'ttlroom_wait') return tool;
       return {

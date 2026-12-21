@@ -4,10 +4,10 @@ import { WakeLease, type WakeOptions } from './wake.js';
 import { zeroBuffer } from './crypto.js';
 import { zeroPqSessionState } from './pqCrypto.js';
 import { RELAY_REQUEST_TIMEOUT_MS, RelayHttpError, StreamUnavailable, type StreamOptions } from './relayClient.js';
-import { decryptWireMessages, type TTLRoomToolExecutor, type ToolResult } from './tools.js';
+import { MessageBatch, type TTLRoomToolExecutor, type ToolResult } from './tools.js';
 import {
-  MCP_SERVER_VERSION, UNTRUSTED_PEER_SECURITY_NOTICE,
-  type Availability, type PollMessagesApiResponse, type RoomSession, type UntrustedPeerMessage, type WireE2eeMessage,
+  emptyWait, terminalFields, MCP_SERVER_VERSION, UNTRUSTED_PEER_SECURITY_NOTICE,
+  type Availability, type PollMessagesApiResponse, type RoomSession, type WireE2eeMessage,
 } from './types.js';
 
 export type { Availability } from './types.js';
@@ -37,6 +37,9 @@ function contiguous(poll: PollMessagesApiResponse, after: number) {
   }
   return cursor === poll.lastSeq;
 }
+
+// Keep the full replay history. A relay exceeding twice the maximum room size is invalid.
+const CLASSIC_REPLAY_CAP = 2400;
 
 // Only the serialized drain may consume a receive chain. The listener records
 // high-water marks, never plaintext or a claim that history was processed.
@@ -69,7 +72,6 @@ export class RoomWatcher {
   ) {
     this.observed = this.seen = this.acknowledged = session.lastSeq;
     this.wake = new WakeLease(options, () => this.availability(),
-      () => session.expiresAtMs - executor.sessionStore.now(),
       (event, code) => options.log?.({ ...identity, event: 'wake_' + event, code }));
     options.log?.({ ...identity, event: 'session_started' });
   }
@@ -81,6 +83,7 @@ export class RoomWatcher {
 
   status() {
     return {
+      expiresAt: this.session.expiresAt,
       sessionHandle: this.identity.sessionHandle, transport: this.transport,
       mode: this.session.encryptionMode ?? 'e2ee', role: this.session.role, wake: this.wake.status(),
       seenSeq: this.seen, observedSeq: this.observed, processedSeq: this.session.lastSeq, acknowledgedSeq: this.acknowledged,
@@ -104,7 +107,7 @@ export class RoomWatcher {
   }
 
   private revoke(expired = false) {
-    this.executor.sessionStore.revokeIfSame(this.session, expired);
+    this.executor.sessionStore.revokeIfSame(this.session, expired ? 'expired' : 'wiped');
   }
 
   private clearBatch() {
@@ -225,8 +228,8 @@ export class RoomWatcher {
   }
 
   private terminalError(error: unknown) {
-    if (error instanceof RelayHttpError && [401, 404, 410].includes(error.status)) {
-      this.revoke(error.status === 410);
+    if (error instanceof RelayHttpError && [401, 403, 404, 410].includes(error.status)) {
+      this.executor.sessionStore.revokeIfSame(this.session, error.status === 410 ? 'expired' : 'access_lost');
       return true;
     }
     return false;
@@ -246,10 +249,10 @@ export class RoomWatcher {
     }
   }
 
-  private async handshake(signal = this.lifetime.signal) {
+  private async handshake(signal = this.lifetime.signal, poll?: PollMessagesApiResponse) {
     const s = this.session;
     if (this.diagnostic || !this.active() || s.role !== 'host' || s.pq?.handshakeState !== 'awaiting_guest') return;
-    const outcome = await this.executor.tryCompleteHostPqHandshake(s, signal, true);
+    const outcome = await this.executor.tryCompleteHostPqHandshake(s, signal, true, poll);
     if (outcome.state === 'crypto_error') {
       this.fail(outcome.error.code);
       return;
@@ -263,13 +266,15 @@ export class RoomWatcher {
 
   private async history(after: number, wait: number, signal: AbortSignal) {
     const s = this.session;
-    const deadline = wait ? AbortSignal.any([signal, AbortSignal.timeout((wait + 10) * 1000)]) : signal;
-    const poll = await this.executor.relay.pollMessages(s.origin, s.roomId, s.token, after, wait, deadline, true);
+    const pending = s.role === 'host' && s.pq?.handshakeState === 'awaiting_guest';
+    const poll = await this.executor.relay.pollMessages(s.origin, s.roomId, s.token, after, wait, signal, true, pending);
     if (!this.active()) return;
     if (poll.roomId !== s.roomId || poll.role !== s.role) {
       this.fail('INVALID_API_RESPONSE');
       return;
     }
+    this.executor.sessionStore.updateBudget(s, poll.remainingBytes);
+    this.executor.sessionStore.updateExpiry(s, poll.expiresAt);
     if (validSeq(poll.remainingTurns)) this.remainingTurns = poll.remainingTurns;
     if (validSeq(poll.remainingSeconds)) this.remainingSeconds = poll.remainingSeconds;
     if (poll.wiped || poll.status === 'expired') {
@@ -283,6 +288,7 @@ export class RoomWatcher {
     }
     this.observe(poll.messages);
     if (poll.status === 'closed') {
+      s.closeReason = poll.closeReason;
       this.seen = Math.max(this.seen, poll.lastSeq);
       this.softClose();
       this.maybeRetireClosed();
@@ -301,6 +307,8 @@ export class RoomWatcher {
         this.fail('INVALID_API_RESPONSE');
         return;
       }
+      this.executor.sessionStore.updateBudget(s, status.remainingBytes);
+      this.executor.sessionStore.updateExpiry(s, status.expiresAt);
       if (status.status === 'expired' || status.wiped) {
         this.revoke(status.status === 'expired');
         return;
@@ -315,7 +323,7 @@ export class RoomWatcher {
     const after = wait ? Math.max(s.lastSeq, this.observed) : s.lastSeq;
     const poll = await this.history(after, wait, this.listener.signal);
     if (!poll || !this.active()) return;
-    await this.executor.sessionStore.runRoomOperation(s.roomId, () => this.handshake());
+    await this.executor.sessionStore.runRoomOperation(s.roomId, () => this.handshake(this.listener.signal, poll));
     this.signal();
   }
 
@@ -326,6 +334,10 @@ export class RoomWatcher {
     }
     if (type === 'snapshot' && (!Array.isArray(data.messages) || !validSeq(data.lastSeq))) {
       throw new StreamUnavailable('INVALID_EVENT');
+    }
+    this.executor.sessionStore.updateBudget(this.session, data.remainingBytes);
+    if (type === 'snapshot' || type === 'extend' || type === 'status') {
+      this.executor.sessionStore.updateExpiry(this.session, data.expiresAt);
     }
     const before = this.observed;
     if (type === 'message') this.observe([data.message as WireE2eeMessage], true);
@@ -422,7 +434,8 @@ export class RoomWatcher {
 
   private consume(poll: PollMessagesApiResponse) {
     const s = this.session;
-    const messages: UntrustedPeerMessage[] = [];
+    const batch = new MessageBatch();
+    const { messages } = batch;
     const fromSeq = s.lastSeq + 1;
     let failure: string | undefined;
     for (const wire of poll.messages) {
@@ -445,26 +458,22 @@ export class RoomWatcher {
       }
       const fingerprint = s.pq ? undefined : createHash('sha256').update(wire.iv + ':' + wire.ciphertext).digest('hex');
       if (!fingerprint || !this.classic.has(fingerprint)) {
-        const message = decryptWireMessages(s, [wire])[0]!;
+        if (fingerprint && this.classic.size >= CLASSIC_REPLAY_CAP) {
+          failure = 'ROOM_LIMIT_REACHED';
+          break;
+        }
+        const message = batch.take(s, wire, 'bridge');
+        if (!message) break;
         if (message.decryptError) {
           failure = message.errorCode ?? 'DECRYPT_FAILED';
           break;
         }
-        if (fingerprint) {
-          if (this.classic.size >= 1024) {
-            failure = 'ROOM_LIMIT_REACHED';
-            break;
-          }
-          this.classic.add(fingerprint);
-        }
-        if (!self) {
-          messages.push(message);
-          if (message.kind === 'done') this.softClose();
-        }
+        if (fingerprint) this.classic.add(fingerprint);
+        if (!self && message.kind === 'done') this.softClose();
       }
       s.lastSeq = wire.seq;
       // A single MCP response must fit the sealed IPC frame, even with JSON escaping.
-      if (messages.length >= 4) break;
+      if (batch.full) break;
     }
     if (messages.length) {
       this.batch = { batchId: randomUUID(), fromSeq, toSeq: s.lastSeq, bytes: Buffer.from(JSON.stringify(messages)) };
@@ -504,8 +513,8 @@ export class RoomWatcher {
         }
         // A guest may have joined and sent its first turn between the status
         // check and GET /messages. The SSE handshake handler queues behind us.
-        if (s.pq?.handshakeState === 'awaiting_guest' && poll.messages.length) {
-          await this.handshake(signal);
+        if (s.pq?.handshakeState === 'awaiting_guest' && (poll.messages.length || poll.pqGuestBundle)) {
+          await this.handshake(signal, poll);
           if (!this.active() || this.diagnostic) return this.ended();
           if (!s.pq.ratchet) return { ok: false, error: 'PQ_HANDSHAKE_REQUIRED' };
         }
@@ -520,10 +529,13 @@ export class RoomWatcher {
       return {
         ok: true, roomId: s.roomId, mode: s.encryptionMode, direction: s.direction, version: MCP_SERVER_VERSION,
         roomStatus: this.terminal ? 'closed' : poll.status, wiped: false, keyZeroed: false, terminal: this.terminal, nextSeq: s.lastSeq,
+        expiresAt: s.expiresAt, remainingBytes: s.remainingBytes,
+        ...(poll.lastSeq > s.lastSeq && { hasMore: true }),
         remainingTurns: poll.remainingTurns, remainingSeconds: poll.remainingSeconds,
         ...(s.pq && { pqHandshakeState: s.pq.handshakeState, sasFingerprint: s.pq.ratchet?.sasFingerprint }),
         ...(batch && { ackRequired: true, redelivered, batchId: batch.batchId, fromSeq: batch.fromSeq, toSeq: batch.toSeq }),
-        securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE,
+        ...(this.terminal && terminalFields('closed', false, s.closeReason)),
+        ...(batch && { securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE }),
         untrustedMessages: batch ? JSON.parse(batch.bytes.toString()) : [],
       };
     } catch (error) {
@@ -599,6 +611,10 @@ export class RoomWatcher {
       this.changes.add(finish);
       signal.addEventListener('abort', finish, { once: true });
     });
-    return this.drain(undefined, signal);
+    const result = await this.drain(undefined, signal);
+    if (result.ok && !result.terminal && !result.batchId && !(wasPending && result.pqHandshakeState === 'established')) {
+      return { ...result, ...emptyWait };
+    }
+    return result;
   }
 }

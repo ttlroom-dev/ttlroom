@@ -15,14 +15,14 @@ const vendorKeys = ['ORCA_ENVIRONMENT', 'ORCA_CLI_BIN_DIR', 'ORCA_USER_DATA_PATH
 const signal = new AbortController().signal;
 
 it('keeps wake disabled by default and validates adapter, target, executable and limits', async () => {
-  expect(parseWakeOptions({})).toMatchObject({ adapter: undefined, maxRetries: 8, leaseMs: 120_000, maxWakes: 32 });
+  expect(parseWakeOptions({})).toMatchObject({ adapter: undefined, maxRetries: 8, leaseMs: 120_000, maxWakes: 320 });
   for (const flags of [
     { 'wake-adapter': 'shell' }, { 'wake-adapter': 'exec', 'wake-command': 'relative' },
     { 'wake-adapter': 'orca', 'wake-target': 'orca_session_id:not-a-uuid' },
     { 'wake-adapter': 'orca', 'wake-target': target + ' ' }, { 'wake-adapter': 'orca', 'wake-target': randomUUID() },
     { 'wake-adapter': 'orca', 'wake-target': target, 'wake-orca-bin': './local' },
     { 'wake-target': target }, { 'wake-arg': ['arg'] }, { 'wake-lease-seconds': '14' },
-    { 'wake-lease-seconds': '601' }, { 'wake-max-per-session': '0' }, { 'wake-max-per-session': '257' },
+    { 'wake-lease-seconds': '601' }, { 'wake-max-per-session': '0' }, { 'wake-max-per-session': '2049' },
     { 'wake-max-retries': '-1' }, { 'wake-max-retries': '1.5' },
   ]) expect(() => parseWakeOptions(flags)).toThrow('INVALID_ARGUMENT');
   const f = fixture();
@@ -68,7 +68,7 @@ it('retries exec using one frozen lease then renews it for unread data', async (
   const lease = new WakeLease({
     adapter: { kind: 'exec', command, args: [] },
     retryMs: 100, leaseMs: 100,
-  }, () => current, () => 10_000, () => {});
+  }, () => current, () => {});
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('retrying'), { interval: 5 });
@@ -93,7 +93,7 @@ it.each([
   responses.push({ exit: 1, output });
   const lease = new WakeLease({
     adapter: { kind: 'orca', command: output ? command : command + '.absent', target }, retryMs: 1,
-  }, () => hint, () => 10_000, () => {});
+  }, () => hint, () => {});
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('stalled'));
@@ -126,7 +126,7 @@ it('limits transient retries without spending a second logical wake', async () =
   try {
     const lease = new WakeLease({
       onAvailability: async () => { throw new Error('private'); }, retryMs: 10, maxRetries: 2,
-    }, () => hint, () => 10_000, () => {});
+    }, () => hint, () => {});
     lease.signal();
     await vi.advanceTimersByTimeAsync(1000);
     expect(lease.status()).toMatchObject({ state: 'stalled', attempts: 3, totalWakes: 1, lastErrorCode: 'WAKE_DELIVERY_FAILED' });
@@ -164,7 +164,7 @@ it('replays only the Orca-issued ID after an ambiguous send and forgets it on th
   } } });
   const lease = new WakeLease({
     adapter: { kind: 'orca', command, target }, retryMs: 5,
-  }, () => hint, () => 10_000, () => {});
+  }, () => hint, () => {});
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('leased'));
@@ -193,7 +193,7 @@ it('retries a known unsent request without replaying its CLI-generated UUID', as
     code: 'runtime_unavailable', data: { orchestrationRequestId: randomUUID(), requestSent: false },
   } } });
   const lease = new WakeLease({ adapter: { kind: 'orca', command, target }, retryMs: 5 },
-    () => hint, () => 10_000, () => {});
+    () => hint, () => {});
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('leased'));
@@ -210,7 +210,7 @@ it('pauses after replay refusal until a successful manual drain', async () => {
     code: 'retry_not_replayable', data: { reason: 'receipt_absent', effectsApplied: false },
   } } });
   const lease = new WakeLease({ adapter: { kind: 'orca', command, target }, retryMs: 5 },
-    () => hint, () => 10_000, () => {});
+    () => hint, () => {});
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('stalled'));
@@ -233,7 +233,7 @@ it.each(['runtime_unavailable', 'runtime_timeout', 'operation_unknown'])(
     } } });
     const lease = new WakeLease({
       adapter: { kind: 'orca', command, target }, retryMs: 5,
-    }, () => hint, () => 10_000, () => {});
+    }, () => hint, () => {});
     onTestFinished(async () => { await lease.stop(); });
     lease.signal();
     await vi.waitFor(() => expect(lease.status().state).toBe('leased'));
@@ -242,18 +242,19 @@ it.each(['runtime_unavailable', 'runtime_timeout', 'operation_unknown'])(
   },
 );
 
-it.each(['retry', 'lease'])('never shortens a %s timer to fit the remaining TTL', async scenario => {
+it.each(['retrying', 'leased'])('keeps %s timer armed until stop', async state => {
   vi.useFakeTimers();
   try {
-    const lease = new WakeLease({
-      onAvailability: async () => { if (scenario === 'retry') throw new Error(); }, retryMs: 101, leaseMs: 100,
-    }, () => hint, () => 100, () => {});
+    const notify = vi.fn().mockResolvedValue(undefined);
+    if (state === 'retrying') notify.mockRejectedValueOnce(new Error());
+    const lease = new WakeLease({ onAvailability: notify, retryMs: 100, leaseMs: 100 }, () => hint, () => {});
     lease.signal();
     await vi.advanceTimersByTimeAsync(0);
-    expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(lease.status()).toMatchObject({ attempts: 1, totalWakes: 1 });
+    expect(lease.status().state).toBe(state);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(notify).toHaveBeenCalledTimes(2);
     await lease.stop();
+    expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }
@@ -261,7 +262,7 @@ it.each(['retry', 'lease'])('never shortens a %s timer to fit the remaining TTL'
 
 it('restores transiently stalled wakes only after a successful manual drain', async () => {
   const notify = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
-  const lease = new WakeLease({ onAvailability: notify, maxRetries: 0 }, () => hint, () => 10_000, () => {});
+  const lease = new WakeLease({ onAvailability: notify, maxRetries: 0 }, () => hint, () => {});
   lease.signal();
   await vi.waitFor(() => expect(lease.status().state).toBe('stalled'));
   lease.drained(false, false);

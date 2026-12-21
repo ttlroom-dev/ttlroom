@@ -205,6 +205,19 @@ function parseWireMessage(raw: unknown): WireRoomMessage | null {
   return msg;
 }
 
+// Allow a browser clock up to five minutes behind the relay. A known creation
+// timestamp still bounds the lifetime strictly to 24 hours.
+function lifetimeDeadline(createdAt?: unknown): number {
+  const created = typeof createdAt === 'string' ? Date.parse(createdAt) : NaN;
+  return Math.min(Number.isFinite(created) ? created : Infinity, Date.now() + 300_000) + 86_400_000;
+}
+
+function relayExpiry(value: unknown, createdAt?: unknown): string | undefined {
+  const ms = typeof value === 'string' ? Date.parse(value) : value;
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < -8.64e15 || ms > lifetimeDeadline(createdAt)) return;
+  return new Date(ms).toISOString();
+}
+
 /**
  * Extracts ONLY the status fields actually present in a server payload,
  * never synthesizing defaults for absent fields like `expiresAt` or `maxTurns`.
@@ -269,11 +282,8 @@ function parsePartialStatusFields(raw: unknown): Partial<RoomStatusResponse> {
     patch.ttlMinutes = data.ttlMinutes;
   }
 
-  if (typeof data.expiresAt === 'string') {
-    patch.expiresAt = data.expiresAt;
-  } else if (typeof data.expiresAt === 'number') {
-    patch.expiresAt = new Date(data.expiresAt).toISOString();
-  }
+  const expiresAt = relayExpiry(data.expiresAt, data.createdAt);
+  if (expiresAt) patch.expiresAt = expiresAt;
 
   if (data.closedAt === null || typeof data.closedAt === 'string') {
     patch.closedAt = data.closedAt;
@@ -301,6 +311,9 @@ function parsePartialStatusFields(raw: unknown): Partial<RoomStatusResponse> {
 function parseFullStatusResponse(raw: unknown, fallbackRoomId: string): RoomStatusResponse {
   const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const partial = parsePartialStatusFields(data);
+  if (data.expiresAt !== undefined && !partial.expiresAt) {
+    throw new AgentRelayApiError('Invalid room expiry from server', 502);
+  }
 
   const participants =
     data.participants && typeof data.participants === 'object'
@@ -335,7 +348,7 @@ function parseFullStatusResponse(raw: unknown, fallbackRoomId: string): RoomStat
     ttlMinutes: partial.ttlMinutes,
     encryptionMode: partial.encryptionMode ?? 'e2ee',
     direction: partial.direction ?? 'discuss',
-    maxTurns: partial.maxTurns ?? 20,
+    maxTurns: partial.maxTurns ?? 200,
     messageCount: partial.messageCount ?? 0,
     remainingTurns: partial.remainingTurns,
     remainingSeconds: partial.remainingSeconds,
@@ -447,6 +460,10 @@ export async function createRoom(req: CreateRoomRequest): Promise<CreateRoomResp
     throw new AgentRelayApiError('Invalid room creation response from server', 502);
   }
 
+  const expiresAt = relayExpiry(data.expiresAt, data.createdAt);
+  if (data.expiresAt !== undefined && !expiresAt) {
+    throw new AgentRelayApiError('Invalid room expiry from server', 502);
+  }
   const respTtlSeconds =
     typeof data.ttlSeconds === 'number' &&
     (ALLOWED_TTL_SECONDS as readonly number[]).includes(data.ttlSeconds)
@@ -461,13 +478,10 @@ export async function createRoom(req: CreateRoomRequest): Promise<CreateRoomResp
     hostToken,
     guestToken,
     spectatorToken,
-    expiresAt:
-      typeof data.expiresAt === 'string'
-        ? data.expiresAt
-        : new Date(Date.now() + respTtlSeconds * 1000).toISOString(),
+    expiresAt: expiresAt ?? new Date(Date.now() + respTtlSeconds * 1000).toISOString(),
     ttlSeconds: respTtlSeconds,
     ttlMinutes: Math.round(respTtlSeconds / 60),
-    maxTurns: typeof data.maxTurns === 'number' ? data.maxTurns : 20,
+    maxTurns: typeof data.maxTurns === 'number' ? data.maxTurns : 200,
     encryptionMode: normalizeMode(data.encryptionMode) ?? req.encryptionMode,
     direction: normalizeDirection(data.direction) ?? req.direction,
     status: normalizeStatus(data.status) ?? 'open',
@@ -565,6 +579,23 @@ export interface FetchMessagesResult {
 }
 
 export async function fetchRoomMessages(
+  roomId: string, token: string, after = 0, wait = 25, signal?: AbortSignal,
+  authHeaderMode: AuthHeaderMode = 'authorization', observe = false,
+): Promise<FetchMessagesResult> {
+  const messages: WireRoomMessage[] = [];
+  for (;;) {
+    const page = await fetchMessagePage(roomId, token, after, wait, signal, authHeaderMode, observe);
+    if (page.status?.wiped || page.status?.status === 'expired') return { status: page.status, messages: [] };
+    messages.push(...page.messages);
+    if (!page.hasMore) return { messages, status: page.status };
+    const cursor = page.messages.at(-1)?.seq;
+    if (!cursor || cursor <= after || cursor > 1200 || messages.length >= 1200) throw new Error('Invalid history cursor');
+    after = cursor;
+    wait = 0;
+  }
+}
+
+async function fetchMessagePage(
   roomId: string,
   token: string,
   after = 0,
@@ -572,7 +603,7 @@ export async function fetchRoomMessages(
   signal?: AbortSignal,
   authHeaderMode: AuthHeaderMode = 'authorization',
   observe = false,
-): Promise<FetchMessagesResult> {
+): Promise<FetchMessagesResult & { hasMore: boolean }> {
   const base = getApiBaseUrl();
   const url = `${base}/api/rooms/${encodeURIComponent(roomId)}/messages?after=${encodeURIComponent(
     String(after),
@@ -605,6 +636,7 @@ export async function fetchRoomMessages(
 
   return {
     messages,
+    hasMore: data.hasMore === true,
     status: Object.keys(statusPatch).length > 0 ? statusPatch : undefined,
   };
 }
@@ -930,7 +962,7 @@ function isTerminalHttpStatus(status: number): boolean {
 /**
  * Connects to `/api/rooms/:id/stream` via `fetch()` with `Authorization: Bearer <token>`.
  * Never places tokens in URL query parameters.
- * Dispatches strictly by SSE event name (`snapshot`, `presence`, `message`, `closed`, `expired`).
+ * Dispatches strictly by SSE event name (`snapshot`, `extend`, `presence`, `message`, `closed`, `expired`).
  * Falls back cleanly to long-poll `GET /api/rooms/:id/messages?after=N&wait=25` if SSE closes
  * while the room is still open, and stops immediately on terminal auth/status codes (401/403/404/410)
  * or once `expiresAt` passes.
@@ -965,11 +997,8 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
   let initialSnapshotTimedOut = false;
   let initialWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
   let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let knownExpiresAtMs: number | null = initialExpiresAt
-    ? Number.isNaN(Date.parse(initialExpiresAt))
-      ? null
-      : Date.parse(initialExpiresAt)
-    : null;
+  const initialDeadline = relayExpiry(initialExpiresAt);
+  let knownExpiresAtMs: number | null = initialDeadline ? Date.parse(initialDeadline) : null;
 
   const disarmInitialWatchdog = () => {
     if (initialWatchdogTimer !== null) {
@@ -998,13 +1027,19 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
 
   const isPastExpiry = () => knownExpiresAtMs !== null && Date.now() >= knownExpiresAtMs;
 
-  const trackExpiryFromPatch = (patch: Partial<RoomStatusResponse>) => {
-    if (patch.expiresAt) {
-      const parsed = Date.parse(patch.expiresAt);
-      if (!Number.isNaN(parsed)) {
-        knownExpiresAtMs = parsed;
-      }
+  let lifetimeCap: number | undefined;
+  const trackExpiryFromPatch = (patch: Partial<RoomStatusResponse>, createdAt?: unknown) => {
+    if (typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt))) {
+      lifetimeCap = Math.min(lifetimeCap ?? Infinity, lifetimeDeadline(createdAt));
     }
+    if (!patch.expiresAt) return;
+    const parsed = Date.parse(patch.expiresAt);
+    if (!Number.isFinite(parsed) || parsed > (lifetimeCap ?? lifetimeDeadline()) ||
+        (knownExpiresAtMs !== null && parsed < knownExpiresAtMs)) {
+      delete patch.expiresAt;
+      return;
+    }
+    knownExpiresAtMs = parsed;
   };
 
   const handleTerminalHttpFailure = (status: number, err?: Error) => {
@@ -1049,7 +1084,7 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
       onSnapshot?.();
       markSseEstablished();
       const statusPatch = parsePartialStatusFields(record);
-      trackExpiryFromPatch(statusPatch);
+      trackExpiryFromPatch(statusPatch, record.createdAt);
       if (typeof statusPatch.lastSeq === 'number' && statusPatch.lastSeq > expectedLastSeq) {
         expectedLastSeq = statusPatch.lastSeq;
       }
@@ -1076,6 +1111,16 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
       if (statusPatch.status && statusPatch.status !== 'open' && statusPatch.status !== 'active') {
         sawNonOpenStatus = true;
       }
+      return;
+    }
+
+    if (evt.event === 'extend') {
+      if (record.roomId !== roomId || typeof record.expiresAt !== 'string') return;
+      const patch = { expiresAt: record.expiresAt };
+      trackExpiryFromPatch(patch);
+      if (!patch.expiresAt) return;
+      markSseEstablished();
+      onStatus?.(patch);
       return;
     }
 
@@ -1181,7 +1226,7 @@ export function subscribeToRoom(options: SubscribeRoomOptions): () => void {
     if (evt.event === 'status') {
       markSseEstablished();
       const statusPatch = parsePartialStatusFields(record);
-      trackExpiryFromPatch(statusPatch);
+      trackExpiryFromPatch(statusPatch, record.createdAt);
       if (typeof statusPatch.lastSeq === 'number' && statusPatch.lastSeq > expectedLastSeq) {
         expectedLastSeq = statusPatch.lastSeq;
       }
@@ -1475,6 +1520,8 @@ export async function submitFeedback(
   if (req.tag) {
     payload.tag = req.tag;
   }
+  const contact = typeof req.contact === 'string' ? req.contact.trim() : '';
+  if (contact) payload.contact = contact;
   const trimmedNote = typeof req.note === 'string' ? req.note.trim().slice(0, 500) : '';
   if (trimmedNote) {
     payload.note = trimmedNote;

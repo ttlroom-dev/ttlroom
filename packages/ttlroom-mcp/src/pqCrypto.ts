@@ -568,7 +568,7 @@ export function preparePqPlaintext(payload: PqPlaintext, turnIdx: number) {
       'PAYLOAD_TOO_LARGE', 'Encrypted PQ envelope exceeds the relay request body limit.',
     );
   }
-  return { innerJson, header };
+  return { innerJson, header, ciphertextBytes };
 }
 
 /**
