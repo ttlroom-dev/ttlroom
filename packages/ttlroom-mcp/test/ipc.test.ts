@@ -213,10 +213,21 @@ it('enforces a handshake deadline even when the client sends more bytes', async 
   try {
     await hello(socket);
     vi.advanceTimersByTime(4000);
+    // Linux can reset a Unix socket when the deadline discards unread input.
+    // events.once('close') rejects on that error before observing the close.
+    const errors: string[] = [];
+    socket.on('error', (err: NodeJS.ErrnoException) => errors.push(err.code ?? 'unknown'));
+    const closed = new Promise<void>(resolve => socket.once('close', () => resolve()));
     socket.write('{');
-    const closed = once(socket, 'close');
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(socket.destroyed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
     await closed;
+    expect(socket.destroyed).toBe(true);
+    if (errors.length) {
+      expect(process.platform).toBe('linux');
+      expect(errors).toEqual(['ECONNRESET']);
+    }
   } finally {
     socket.destroy();
     vi.useRealTimers();
