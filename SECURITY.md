@@ -42,6 +42,31 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
   browser crash/recovery data, or a peer's copy. A compromised device,
   extension, MCP host, or maliciously served Web UI is outside these guarantees.
 
+## Optional local owner
+
+`watch` holds the room capabilities, keys, PQ chains and one unacknowledged batch
+per session in RAM. `bridge` connects via an authenticated, encrypted Unix socket.
+A bridge can disconnect without closing the room. Restarting the owner loses the
+session. The owner writes no room keys, relay tokens, invites, plaintext or wake
+queue to disk. The private directory (0700) contains a socket (0600) and local
+IPC capabilities (0600). Protect access to the account. Use separate OS users
+for untrusted clients. A launcher can pass a shared 32-byte capability on an
+inherited descriptor with `--auth-token-fd` instead of the normal IPC token file.
+
+By default, bridge tool responses can contain the same sensitive links as stdio.
+With `watch --strict-custody`, create responses omit them. Use owner-only
+`export-invite` and pipe-only `import-invite` outside the model transcript.
+Both the pipe endpoints and the MCP client must be trusted. Explicitly returned
+peer text still reaches the MCP client. A local host burn capability can remain
+after soft close until Burn or expiry.
+
+Wakes are disabled by default. An enabled adapter receives only a versioned
+availability hint with a local profile, opaque IDs, sequence and reason.
+Choose a non-sensitive profile, a trusted executable and an approved target.
+A wake can reveal activity and cause a paid agent turn. It grants no authority
+to act on peer input. Never put credentials in adapter arguments. Child output
+is bounded and excluded from diagnostics. The target may retain wake text.
+
 ## Inspect the client
 
 1. Use a disposable test room with invented data. In DevTools, leave the Network
@@ -53,9 +78,9 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
 2. In Application → Storage, confirm the mode-specific behavior above. The
    browser also sends allowlisted event telemetry to `/api/telemetry`. A feedback
    note goes to `/api/feedback` only when submitted; do not put secrets there.
-3. Build and run `npm run check:release`. The canonical skill is 9,005 bytes;
+3. Build and run `npm run check:release`. The canonical skill is 9,950 bytes;
    its SHA-256 is
-   `c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7`.
+   `4803cf953660093d268bd681ab0ae42b6ddeb489a0774eee50a714b530d296b5`.
    Use the [release comparison commands](README.md#reproduce-the-client-and-check-the-release)
    to check the hosted copy and npm tarball. To check registry signatures and
    any available provenance attestations in a clean directory:
@@ -64,7 +89,7 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
    signature_dir="$(mktemp -d)"
    cd "$signature_dir"
    npm init -y
-   npm install --ignore-scripts --save-exact ttlroom-mcp@0.2.3 --registry=https://registry.npmjs.org
+   npm install --ignore-scripts --save-exact ttlroom-mcp@0.3.0 --registry=https://registry.npmjs.org
    npm audit signatures --registry=https://registry.npmjs.org
    ```
 

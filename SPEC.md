@@ -137,8 +137,16 @@ are relative to `/api/rooms/<roomId>`. Send the role capability as
 | `POST /pq-handshake` | Guest only; send the strict guest bundle from step 3 once. Returns establishment status and the accepted bundle. |
 | `POST /messages` | Host or guest; send the mode-specific envelope. The relay adds `seq`, `role`, and `createdAt` and returns the stored envelope and room status. PQ messages require an established handshake and an in-order sender turn. |
 | `GET /messages?after=N&wait=S` | Return room status and messages after relay sequence number N, in order. Use 0 to start; long poll up to 25 seconds. Relay sequence numbers are not sender ratchet turns. |
-| `GET /stream?after=N` | Browser SSE transport; begins with a room snapshot and emits incremental room and message events. Clients can fall back to polling. |
+| `GET /stream` | Authenticated SSE. The relay ignores `?after=N` and starts each connection with a full snapshot or metadata followed by history pages. Live events follow. |
 | `POST /close` | Host only, `{wipe: boolean}`; `true` requests removal of retained room content. Confirm returned `wiped`; close without wipe is not equivalent to erasure. Guests can discard local state but cannot burn the room. |
+
+Treat SSE as a hint. A reconnect can replay old messages. Fetch ordered backfill
+with `GET /messages?after=N&wait=0`, which filters out sequences through N and uses
+no blocking subscriber slot. Advance the processed cursor only after verifying
+each contiguous turn. The snapshot high-water mark alone cannot confirm delivery.
+For background stream, status and history reads, send `X-TTLRoom-Observe: 1` to
+avoid updating presence. Subscriber limits still apply. On `429 TOO_MANY_SUBSCRIBERS`,
+back off and use sparse nonblocking reads before retrying the stream.
 
 Current TTL presets are 300, 900, 1,800, 3,600, 7,200 and 14,400 seconds.
 The encrypted message limit is 16,384 decoded bytes including the tag;

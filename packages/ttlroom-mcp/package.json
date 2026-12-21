@@ -1,6 +1,6 @@
 {
   "name": "ttlroom-mcp",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
   "homepage": "https://ttlroom.dev",
   "repository": {

@@ -168,7 +168,7 @@ function assertCleanPathString(rawPath: string, label: string): string {
   return path.resolve(rawPath);
 }
 
-function isAllowedDarwinSystemSymlink(candidatePath: string, resolvedBase: string): boolean {
+export function isAllowedDarwinSystemSymlink(candidatePath: string, resolvedBase: string): boolean {
   if (process.platform !== 'darwin' || candidatePath === resolvedBase) {
     return false;
   }

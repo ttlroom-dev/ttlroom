@@ -16,9 +16,9 @@ import {
   MCP_SKILL_RESOURCE_URI,
 } from '../src/skill';
 
-const CANONICAL_SKILL_BYTES = 9005;
+const CANONICAL_SKILL_BYTES = 9950;
 const CANONICAL_SKILL_SHA256 =
-  'c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7';
+  '4803cf953660093d268bd681ab0ae42b6ddeb489a0774eee50a714b530d296b5';
 
 const tempDirs: string[] = [];
 

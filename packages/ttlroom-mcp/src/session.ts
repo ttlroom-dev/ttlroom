@@ -1,6 +1,6 @@
 import { zeroBuffer } from './crypto.js';
 import { zeroPqSessionState } from './pqCrypto.js';
-import type { CreateRoomMode, RoomSession } from './types.js';
+import { UNTRUSTED_PEER_SECURITY_NOTICE, type CreateRoomMode, type RoomSession } from './types.js';
 
 /**
  * Maximum safe 32-bit signed delay for Node.js setTimeout (~24.8 days).
@@ -32,6 +32,18 @@ export interface ExpiredSessionMetadata {
   expiresAt: string;
 }
 
+// Never retain the session, watcher, invite or message arrays in a terminal record.
+interface WatchEnd {
+  handle: string;
+  roomId: string;
+  cause: 'closed' | 'expired' | 'wiped';
+  nextSeq: number;
+  acknowledgedSeq: number;
+  remainingTurns?: number;
+  remainingSeconds?: number;
+  until: number;
+}
+
 export type SessionLookupResult =
   | { status: 'active'; session: RoomSession }
   | { status: 'closed'; handle: ClosedRoomHandle }
@@ -49,6 +61,7 @@ export class RoomSessionStore {
   private readonly closedGuests = new Map<string, ClosedEntry>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly expiredTombstones = new Map<string, ExpiredSessionMetadata>();
+  private readonly watchEnds = new Map<string, WatchEnd>();
   private readonly roomOperations = new Map<string, Promise<void>>();
   private readonly nowFn: () => number;
 
@@ -78,7 +91,47 @@ export class RoomSessionStore {
     }
   }
 
+  revokeIfSame(session: RoomSession, expired: boolean): void {
+    if (!expired) this.rememberWatcherEnd(session, 'wiped');
+    this.zeroAndDeleteIfSame(session, expired);
+  }
+
+  private rememberWatcherEnd(session: RoomSession, cause: WatchEnd['cause']): void {
+    const owner = session.owner;
+    if (!owner?.watcher || this.sessions.get(session.roomId) !== session) return;
+    const { roomId, expiresAtMs, lastSeq } = session;
+    this.watchEnds.set(roomId, {
+      roomId, cause, handle: owner.sessionHandle, nextSeq: lastSeq,
+      ...owner.watcher.receiptMetadata(),
+      // Local expiry must still be visible to an immediately following IPC read.
+      until: cause === 'expired' ? this.now() + 60_000 : expiresAtMs,
+    });
+    if (this.watchEnds.size > MAX_EXPIRED_TOMBSTONES) this.watchEnds.delete(this.watchEnds.keys().next().value!);
+  }
+
+  watcherResult(roomId?: string, handle?: string) {
+    if (roomId === undefined && handle === undefined) return;
+    for (const end of this.watchEnds.values()) {
+      if (this.now() >= end.until) {
+        this.watchEnds.delete(end.roomId);
+        continue;
+      }
+      if ((roomId !== undefined && roomId !== end.roomId) || (handle !== undefined && handle !== end.handle)) continue;
+      const { cause, nextSeq, acknowledgedSeq, remainingTurns, remainingSeconds } = end;
+      const roomStatus = cause === 'expired' ? 'expired' : 'closed';
+      return {
+        ok: true, roomId: end.roomId, roomStatus, nextSeq, acknowledgedSeq,
+        terminal: true, keyZeroed: true, wiped: cause !== 'closed',
+        reason: cause === 'closed' ? 'ROOM_CLOSED' : roomStatus === 'expired' ? 'ROOM_EXPIRED' : 'ROOM_WIPED',
+        remainingTurns: roomStatus === 'expired' ? 0 : remainingTurns,
+        remainingSeconds: roomStatus === 'expired' ? 0 : remainingSeconds,
+        securityNotice: UNTRUSTED_PEER_SECURITY_NOTICE, untrustedMessages: [],
+      };
+    }
+  }
+
   set(session: RoomSession): void {
+    this.watchEnds.delete(session.roomId);
     this.expiredTombstones.delete(session.roomId);
     this.clearTimer(session.roomId);
     this.removeClosedHandle(session.roomId);
@@ -118,6 +171,7 @@ export class RoomSessionStore {
       return;
     }
 
+    this.rememberWatcherEnd(session, 'closed');
     const handle: ClosedRoomHandle = session.role === 'host'
       ? { roomId, origin: session.origin, mode: session.encryptionMode ?? 'e2ee', hostToken: session.token, closed: true }
       : { roomId, closed: true };
@@ -192,6 +246,20 @@ export class RoomSessionStore {
     return this.get(roomId) !== undefined;
   }
 
+  *watchers() {
+    for (const session of this.sessions.values()) {
+      const watcher = this.get(session.roomId)?.owner?.watcher;
+      if (watcher) yield watcher;
+    }
+  }
+
+  resolveHandle(handle: string): RoomSession | undefined {
+    for (const session of this.sessions.values()) {
+      if (session.owner?.sessionHandle === handle) return this.get(session.roomId);
+    }
+    return undefined;
+  }
+
   get size(): number {
     return this.sessions.size + this.closedOwners.size + this.closedGuests.size;
   }
@@ -201,6 +269,7 @@ export class RoomSessionStore {
    * cancels any expiry timer, and removes the session from the store.
    */
   zeroAndDelete(roomId: string): boolean {
+    this.watchEnds.delete(roomId);
     this.expiredTombstones.delete(roomId);
     this.clearTimer(roomId);
 
@@ -227,6 +296,7 @@ export class RoomSessionStore {
 
     this.clearTimer(session.roomId);
     if (recordExpired) {
+      this.rememberWatcherEnd(session, 'expired');
       this.recordExpiredTombstone(session);
     } else {
       this.expiredTombstones.delete(session.roomId);
@@ -262,6 +332,7 @@ export class RoomSessionStore {
     }
     this.closedGuests.clear();
     this.expiredTombstones.clear();
+    this.watchEnds.clear();
   }
 
   private scheduleExpiry(roomId: string, expiresAtMs: number, expire: () => void): void {
@@ -334,6 +405,8 @@ export class RoomSessionStore {
     if (session.pq) {
       zeroPqSessionState(session.pq);
     }
+    void session.owner?.watcher?.stop();
+    delete session.owner;
     session.token = '';
     delete session.pendingOutbound;
     session.closed = true;

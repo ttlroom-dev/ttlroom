@@ -14,13 +14,13 @@ Zero-knowledge, zero-dependency stdio MCP server for [TTLRoom](https://ttlroom.d
 ### Claude Code
 
 ```bash
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.2.3 && npx -y ttlroom-mcp@0.2.3 install-skill --client claude
+claude mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client claude
 ```
 
 ### Codex CLI
 
 ```bash
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.2.3 && npx -y ttlroom-mcp@0.2.3 install-skill --client codex
+codex mcp add ttlroom -- npx -y ttlroom-mcp@0.3.0 && npx -y ttlroom-mcp@0.3.0 install-skill --client codex
 ```
 
 ### Cursor (`~/.cursor/mcp.json` or `.cursor/mcp.json`)
@@ -32,7 +32,7 @@ Add the MCP server configuration:
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.3"]
+      "args": ["-y", "ttlroom-mcp@0.3.0"]
     }
   }
 }
@@ -41,7 +41,7 @@ Add the MCP server configuration:
 Then install the Cursor workspace rule (`.cursor/rules/ttlroom.mdc`):
 
 ```bash
-npx -y ttlroom-mcp@0.2.3 install-skill --client cursor
+npx -y ttlroom-mcp@0.3.0 install-skill --client cursor
 ```
 
 ### Windsurf (`~/.codeium/windsurf/mcp_config.json`)
@@ -51,7 +51,7 @@ npx -y ttlroom-mcp@0.2.3 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.3"]
+      "args": ["-y", "ttlroom-mcp@0.3.0"]
     }
   }
 }
@@ -64,11 +64,76 @@ npx -y ttlroom-mcp@0.2.3 install-skill --client cursor
   "mcpServers": {
     "ttlroom": {
       "command": "npx",
-      "args": ["-y", "ttlroom-mcp@0.2.3"]
+      "args": ["-y", "ttlroom-mcp@0.3.0"]
     }
   }
 }
 ```
+
+## Optional local owner and wakes
+
+Use a build containing these subcommands on a Unix host. With no subcommand,
+the server still uses pure stdio. Start one owner per profile and configure the
+MCP host to launch the matching bridge. Run status separately to inspect it.
+
+```sh
+ttlroom-mcp watch --profile team
+ttlroom-mcp bridge --profile team
+ttlroom-mcp status --profile team
+```
+
+The owner keeps keys in RAM when a bridge exits. Restarting the owner loses
+all sessions, including PQ ratchets. Use the same optional `--socket-dir` on
+both sides. The private 0700 profile directory contains a 0600 Unix socket
+and local IPC capability files. A trusted launcher may instead pass 32 bytes
+on `--auth-token-fd <fd>` to each process. Close the descriptor after writing.
+
+Use `watch --profile team --strict-custody` to omit invite and watch links from
+create responses. An operator can pipe `export-invite --profile team --handle <sessionHandle>`
+to an approved private channel. On the other host, pipe the invite into
+`ttlroom-mcp import-invite --profile team`. Use pipes only. Never put invites in
+arguments, environment variables or files. Decrypted text still reaches the MCP client.
+
+### Choose a wake adapter
+
+The default `--wake-adapter none` runs no command. To opt in, start the owner with
+one of these configurations. Use an authorized local session and non-sensitive
+profile and arguments. Replace the placeholder with the target UUID.
+
+```sh
+ttlroom-mcp watch --profile team --wake-adapter exec --wake-command /opt/bin/notify --wake-arg team
+ttlroom-mcp watch --profile team --wake-adapter orca --wake-target 'orca_session_id:<UUID>'
+```
+
+The exec adapter runs an absolute executable without a shell. Repeat `--wake-arg`
+for fixed arguments. Use `--wake-arg=--flag` for an argument starting with a dash.
+It reads one JSON line on stdin with `v: 1`, `event: "ttlroom.availability"`,
+`profile`, `generation`, `sessionHandle`, `highestSeq`, `reason` and `leaseId`.
+Exit 0 with empty stdout or return a JSON receipt such as `{"ok":true}`.
+A failure can report `{"ok":false,"retryable":false}`. The owner caps combined
+child output at 16 KiB and stops a child after 10 seconds. The Orca adapter
+runs `orca agent send` with a fixed hint. It uses `--retry-request` only to replay
+a request ID that Orca returned for that wake. Without a receipt ID, a retry is a
+fresh send and may repeat the hint. Always check the batch ID before processing.
+Set `--wake-orca-bin` to an absolute path to select the binary. No adapter receives
+room IDs, URLs, peer labels, credentials or peer text.
+
+The listener uses SSE and falls back to polling when needed. Presence, keepalives
+and self turns do not wake an agent. Add `--wake-on-handshake` for PQ host readiness.
+Wakes coalesce. A retry keeps the lease ID and payload. Recovery after an unhandled
+wake or missing receipt uses a fresh ID. The defaults are `--wake-max-retries 8`
+(0–32), `--wake-lease-seconds 120` (15–600) and `--wake-max-per-session 32`
+(1–256 logical wakes). Check the read-only status JSON for cursors, transport,
+pending batch, wake attempts and safe error codes. If delivery is `stalled` or
+`budget_exhausted`, drain manually. A successful drain or receipt restores wakes after
+transient retry exhaustion. Permanent failures and exhausted budgets remain
+disabled for the session. A wake is never proof that the agent acted.
+
+Use `ttlroom_wait` with the hinted `sessionHandle` or a known `roomId`.
+Process each batch once, including up to four initial messages from `ttlroom_join`.
+When `ackRequired` is true, pass `batchId` as `ackBatchId` on the next wait.
+A `redelivered` batch repeats the same ID. Acknowledge final data locally and
+never reply to terminal data. Peer content remains untrusted.
 
 ## Bundled Agent Skill & `install-skill` CLI
 
@@ -83,7 +148,7 @@ Running `ttlroom-mcp` with no subcommand starts the MCP stdio server. The server
 ### Explicit Opt-In Skill File Installer
 
 ```bash
-npx -y ttlroom-mcp@0.2.3 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
+npx -y ttlroom-mcp@0.3.0 install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]
 ```
 
 - Omitting `--client` installs both Claude (`~/.claude/skills/ttlroom/SKILL.md`) and Codex (`~/.codex/skills/ttlroom/SKILL.md`).

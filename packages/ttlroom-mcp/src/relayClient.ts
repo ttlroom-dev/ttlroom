@@ -16,7 +16,7 @@ import type {
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './types.js';
 
 export type FetchLike = typeof fetch;
-const RELAY_REQUEST_TIMEOUT_MS = 10_000;
+export const RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export type SafeRelayErrorCode =
   | 'INVALID_REQUEST'
@@ -32,6 +32,7 @@ export type SafeRelayErrorCode =
   | 'PAYLOAD_TOO_LARGE'
   | 'MESSAGE_BYTES_EXCEEDED'
   | 'ROOM_BYTES_EXCEEDED'
+  | 'TOO_MANY_SUBSCRIBERS'
   | 'RATE_LIMITED'
   | 'ROOM_LIMIT_REACHED'
   | 'INVALID_API_RESPONSE'
@@ -127,6 +128,10 @@ const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>
   RAM_CAPACITY_REACHED: {
     code: 'ROOM_LIMIT_REACHED',
     message: 'TTLRoom relay RAM capacity reached; retry shortly.',
+  },
+  TOO_MANY_SUBSCRIBERS: {
+    code: 'TOO_MANY_SUBSCRIBERS',
+    message: 'TTLRoom subscription capacity reached. Retry later.',
   },
   ROOM_NOT_FOUND: {
     code: 'NOT_FOUND',
@@ -254,6 +259,94 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   return parsed as T;
 }
 
+export interface StreamOptions {
+  signal: AbortSignal;
+  heartbeatMs?: number;
+  sseFallbackTimeoutMs?: number;
+  onEvent: (type: 'snapshot' | 'pq_handshake' | 'message' | 'closed', data: Record<string, unknown>) => Promise<void> | void;
+}
+
+export class StreamUnavailable extends Error {}
+
+// Parse bytes only once, including when UTF-8 or CRLF spans two reads.
+// The relay pages oversized history. Bound both unterminated lines and multiline events.
+async function consumeEvents(body: ReadableStream<Uint8Array>, options: StreamOptions, pulse: () => void) {
+  const reader = body.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  options.signal.addEventListener('abort', cancel, { once: true });
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const limit = 512 * 1024;
+  let parts: string[] = [];
+  let pendingBytes = 0;
+  let trailingCR = false;
+  let event = '';
+  let fields: string[] = [];
+  let size = 0;
+
+  function append(fragment: string) {
+    if (!fragment) return;
+    pendingBytes += Buffer.byteLength(fragment);
+    if (pendingBytes > limit) throw new StreamUnavailable('SSE_LINE_LIMIT');
+    parts.push(fragment);
+  }
+
+  async function processLine() {
+    const line = parts.join('');
+    parts = [];
+    const bytes = pendingBytes;
+    pendingBytes = 0;
+    if (line.startsWith(':')) {
+      pulse();
+      if (!event && !fields.length) return;
+    }
+    size += bytes + 1;
+    if (size > limit) throw new StreamUnavailable('SSE_EVENT_LIMIT');
+    if (!line) {
+      if (event) pulse();
+      if (fields.some(Boolean) && (event === 'snapshot' || event === 'message' || event === 'pq_handshake' || event === 'closed')) {
+        let data;
+        try { data = JSON.parse(fields.join('\n')); }
+        catch { throw new StreamUnavailable('INVALID_EVENT'); }
+        if (!data || typeof data !== 'object' || Array.isArray(data)) throw new StreamUnavailable('INVALID_EVENT');
+        await options.onEvent(event, data);
+      }
+      fields = [];
+      event = '';
+      size = 0;
+    } else if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) fields.push(line.slice(5).replace(/^ /, ''));
+  }
+
+  try {
+    while (!options.signal.aborted) {
+      const { done, value } = await reader.read();
+      if (options.signal.aborted) return;
+      if (done) {
+        if (trailingCR) await processLine();
+        return; // Discard partial events. Reconnect backfills from the committed cursor.
+      }
+      for (let offset = 0; offset < value.length; offset += 65536) {
+        let chunk = decoder.decode(value.subarray(offset, offset + 65536), { stream: true });
+        if (trailingCR) chunk = '\r' + chunk;
+        trailingCR = chunk.endsWith('\r');
+        if (trailingCR) chunk = chunk.slice(0, -1);
+        let start = 0;
+        for (const match of chunk.matchAll(/\r\n?|\n/g)) {
+          append(chunk.slice(start, match.index));
+          await processLine();
+          if (options.signal.aborted) return;
+          start = match.index + match[0].length;
+        }
+        append(chunk.slice(start));
+      }
+    }
+  } finally {
+    options.signal.removeEventListener('abort', cancel);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 export class TTLRoomRelayClient {
   private readonly fetchFn: FetchLike;
 
@@ -269,6 +362,36 @@ export class TTLRoomRelayClient {
     headers.set('X-TTLRoom-Client', 'mcp');
     headers.set('User-Agent', `${MCP_SERVER_NAME}/${MCP_SERVER_VERSION}`);
     return this.fetchFn(url, { ...init, headers });
+  }
+
+  async streamRoom(origin: string, roomId: string, token: string, options: StreamOptions): Promise<void> {
+    const watchdog = new AbortController();
+    const signal = AbortSignal.any([options.signal, watchdog.signal]);
+    const heartbeat = options.heartbeatMs ?? 45_000;
+    let timer: NodeJS.Timeout;
+    const arm = (ms: number) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => watchdog.abort(new StreamUnavailable('SSE_TIMEOUT')), ms);
+    };
+    arm(options.sseFallbackTimeoutMs ?? heartbeat);
+    try {
+      const response = await this.request(origin + '/api/rooms/' + encodeURIComponent(roomId) + '/stream', {
+        method: 'GET', redirect: 'error', signal,
+        headers: { Accept: 'text/event-stream', 'X-Relay-Token': token, 'X-TTLRoom-Observe': '1' },
+      });
+      if (!response.ok) await parseJsonOrThrow(response);
+      if (!response.body || response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() !== 'text/event-stream') {
+        await response.body?.cancel();
+        throw new StreamUnavailable('NOT_SSE');
+      }
+      await consumeEvents(response.body, { ...options, signal }, () => arm(heartbeat));
+      signal.throwIfAborted();
+    } catch (error) {
+      if (watchdog.signal.aborted) throw watchdog.signal.reason;
+      throw error;
+    } finally {
+      clearTimeout(timer!);
+    }
   }
 
   async createRoom(
@@ -320,18 +443,26 @@ export class TTLRoomRelayClient {
     return parseJsonOrThrow<CompletePqHandshakeApiResponse>(res);
   }
 
+  private requestSignal(signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(this.requestTimeoutMs);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
   async getStatus(
     origin: string,
     roomId: string,
     token: string,
+    signal?: AbortSignal,
+    observe = false,
   ): Promise<RoomStatusApiResponse> {
     const res = await this.request(`${origin}/api/rooms/${encodeURIComponent(roomId)}/status`, {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(this.requestTimeoutMs),
+      signal: this.requestSignal(signal),
       headers: {
         Accept: 'application/json',
         'X-Relay-Token': token,
+        ...(observe && { 'X-TTLRoom-Observe': '1' }),
       },
     });
     return parseJsonOrThrow<RoomStatusApiResponse>(res);
@@ -383,6 +514,8 @@ export class TTLRoomRelayClient {
     token: string,
     after: number,
     waitSeconds: number,
+    signal?: AbortSignal,
+    observe = false,
   ): Promise<PollMessagesApiResponse> {
     const params = new URLSearchParams({
       after: String(after),
@@ -393,10 +526,11 @@ export class TTLRoomRelayClient {
       {
         method: 'GET',
         redirect: 'error',
-        ...(waitSeconds === 0 ? { signal: AbortSignal.timeout(this.requestTimeoutMs) } : {}),
+        signal: waitSeconds === 0 ? this.requestSignal(signal) : signal,
         headers: {
           Accept: 'application/json',
           'X-Relay-Token': token,
+          ...(observe && { 'X-TTLRoom-Observe': '1' }),
         },
       },
     );

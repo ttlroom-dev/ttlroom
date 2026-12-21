@@ -7,9 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { CANONICAL_SKILL_MD } from '../src/skill';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CANONICAL_SKILL_V3_BYTES = 9005;
+const CANONICAL_SKILL_V3_BYTES = 9950;
 const CANONICAL_SKILL_V3_SHA256 =
-  'c02a1de73040c91ef03944e1ac615f5829ef131d4f44cc7465dbc70c708896c7';
+  '4803cf953660093d268bd681ab0ae42b6ddeb489a0774eee50a714b530d296b5';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
   it('defines a prepublishOnly release guard', () => {
@@ -26,7 +26,7 @@ describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => 
       encoding: 'utf8',
       timeout: 10_000,
     });
-    expect(version).toBe('ttlroom-mcp 0.2.3\n');
+    expect(version).toBe('ttlroom-mcp 0.3.0\n');
   });
 
   it('ships exact canonical SKILL.md v3 bytes and SHA-256 digest', () => {

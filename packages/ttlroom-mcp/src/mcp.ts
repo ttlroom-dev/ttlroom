@@ -51,6 +51,7 @@ export interface JsonRpcErrorResponse {
 export type JsonRpcResponse = JsonRpcSuccessResponse | JsonRpcErrorResponse;
 
 export interface McpServerOptions extends ToolRuntimeOptions {
+  executeTool?: TTLRoomToolExecutor['execute'];
   stderrWriter?: (line: string) => void;
   maxFrameBytes?: number;
 }
@@ -103,12 +104,36 @@ function makeSuccess(id: string | number, result: unknown): JsonRpcSuccessRespon
 }
 
 export class TTLRoomMcpServer {
+  private readonly toolDefinitions: typeof TTLROOM_TOOL_DEFINITIONS;
+  private readonly executeTool: TTLRoomToolExecutor['execute'];
   readonly executor: TTLRoomToolExecutor;
   readonly maxFrameBytes: number;
   private readonly stderrWriter: (line: string) => void;
 
   constructor(options: McpServerOptions = {}) {
     this.executor = new TTLRoomToolExecutor(options);
+    this.toolDefinitions = !options.executeTool ? TTLROOM_TOOL_DEFINITIONS : TTLROOM_TOOL_DEFINITIONS.map(tool => {
+      if (tool.name === 'ttlroom_join') return {
+        ...tool,
+        description: tool.description + ' The initial drain returns up to 4 messages. If it returns a batchId, pass it as ackBatchId on the next ttlroom_wait after processing them.',
+      };
+      if (tool.name !== 'ttlroom_wait') return tool;
+      return {
+        ...tool,
+        description: tool.description + ' Pass exactly one of roomId or sessionHandle. A batch repeats until acknowledged. Pass its batchId as ackBatchId on your next wait after processing the messages, including the final terminal batch. Keys for that batch are kept until receipt, expiry or wipe.',
+        inputSchema: {
+          ...tool.inputSchema,
+          required: [],
+          properties: {
+            ...(tool.inputSchema.properties as Record<string, unknown>),
+            sessionHandle: { type: 'string', description: 'Opaque local handle from a wake hint.' },
+            sinceSeq: { type: 'integer', minimum: 0, description: 'Compatibility hint. The owner always drains in order.' },
+            ackBatchId: { type: 'string', description: 'Receipt for the previous batch in this room.' },
+          },
+        },
+      };
+    });
+    this.executeTool = options.executeTool ?? ((name, args) => this.executor.execute(name, args));
     this.maxFrameBytes =
       typeof options.maxFrameBytes === 'number' &&
       Number.isFinite(options.maxFrameBytes) &&
@@ -223,7 +248,7 @@ export class TTLRoomMcpServer {
           return makeSuccess(id, {});
 
         case 'tools/list':
-          return makeSuccess(id, { tools: TTLROOM_TOOL_DEFINITIONS });
+          return makeSuccess(id, { tools: this.toolDefinitions });
 
         case 'resources/list':
           return makeSuccess(id, { resources: [MCP_SKILL_RESOURCE_DEFINITION] });
@@ -310,7 +335,7 @@ export class TTLRoomMcpServer {
             return makeError(id, -32602, 'Tool arguments must be an object');
           }
           const toolArgs = (rawArgs as Record<string, unknown> | undefined) ?? {};
-          const outcome = await this.executor.execute(toolName, toolArgs);
+          const outcome = await this.executeTool(toolName, toolArgs);
           const contentResult: {
             content: Array<{ type: 'text'; text: string }>;
             isError?: boolean;

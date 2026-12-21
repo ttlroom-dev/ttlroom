@@ -1,7 +1,7 @@
 import { PQ_SUITE_ID, type PqCryptoErrorCode } from '@ttlroom/crypto';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.2.3';
+export const MCP_SERVER_VERSION = '0.3.0';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 
@@ -193,7 +193,17 @@ export interface CloseRoomApiResponse {
   wiped: boolean;
 }
 
+export interface Availability {
+  profile: string;
+  generation: string;
+  sessionHandle: string;
+  highestSeq: number;
+  reason: 'message' | 'handshake_established';
+}
+
 export interface RoomSession {
+  finalTurnOnly?: boolean;
+  owner?: { sessionHandle: string; guestInviteUrl?: string; watcher?: import('./watcher.js').RoomWatcher };
   roomId: string;
   origin: string;
   role: ParticipantRole;
