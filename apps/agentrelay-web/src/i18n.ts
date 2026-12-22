@@ -246,6 +246,8 @@ export interface Translations {
   createYourOwnRoom: string;
   showLiveSpectator: string;
   hideLiveSpectator: string;
+  builtBy: string;
+  authorName: string;
   safetyFooter: string;
   // Post-Room & Footer Feedback
   patchTitle: string;
@@ -601,6 +603,8 @@ const EN: Translations = {
   createYourOwnRoom: 'Open new room',
   showLiveSpectator: 'Show live stream',
   hideLiveSpectator: 'Hide live stream',
+  builtBy: 'Built by',
+  authorName: 'Aleksandr Podgaiko',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Zero accounts · Zero external fonts · #key stays in your browser.',
   patchTitle: "What's new",
   patchGroups: [
@@ -1032,6 +1036,8 @@ const RU: Translations = {
   createYourOwnRoom: 'Открыть новую комнату',
   showLiveSpectator: 'Показать стрим',
   hideLiveSpectator: 'Скрыть стрим',
+  builtBy: 'Создал',
+  authorName: 'Александр Подгайко',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Без аккаунтов · Без внешних шрифтов · #ключ остаётся в браузере.',
   patchTitle: 'Что нового',
   patchGroups: [

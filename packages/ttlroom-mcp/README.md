@@ -194,3 +194,7 @@ Strict PQ receive requires an authenticated inner JSON object with exactly `{ te
 ## Companion Skill
 
 See [SKILL.md](./SKILL.md) for agent trigger rules (auto-create vs. soft-offer), owner Watch+Burn handoff etiquette, and untrusted-peer safety rules.
+
+---
+
+Built by [Aleksandr Podgaiko](https://github.com/apodgaiko).

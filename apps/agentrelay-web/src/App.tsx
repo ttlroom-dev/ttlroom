@@ -7664,6 +7664,10 @@ export function App() {
           >
             {t.feedbackOpenBtn}
           </button>
+          <span className="footer-author">
+            {t.builtBy}{' '}
+            <a href="https://github.com/apodgaiko" target="_blank" rel="noopener noreferrer">{t.authorName}</a>
+          </span>
           {!inAnyRoom && (routePathname === '/' || inMcpPage) && <PublicAuditLinks locale={locale} />}
         </footer>
 

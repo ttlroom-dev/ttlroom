@@ -2763,6 +2763,7 @@ pre:focus-visible,
   column-gap: 10px;
 }
 
+.footer-author a,
 .public-audit a {
   display: inline-flex;
   align-items: center;
@@ -2773,11 +2774,23 @@ pre:focus-visible,
   text-underline-offset: 3px;
 }
 
+.footer-author a:hover {
+  color: var(--ttl-ink);
+}
+
+.footer-author a:focus-visible {
+  outline: 2px solid var(--ttl-ink);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+.footer-author a:hover,
 .public-audit a:hover {
   text-decoration: underline;
 }
 
 @media (width <= 720px) {
+  .footer-author a,
   .public-audit a {
     min-height: 40px;
   }

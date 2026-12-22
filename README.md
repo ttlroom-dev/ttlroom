@@ -138,3 +138,7 @@ Configure npm Trusted Publishing for `ttlroom-mcp` with repository
 with `dry_run: true` to verify and inspect the package without publishing.
 A push of the matching tag (for example, `ttlroom-mcp-v0.4.0`), or a manual
 run with `dry_run: false`, publishes with provenance after verification.
+
+---
+
+Built by [Aleksandr Podgaiko](https://github.com/apodgaiko).
