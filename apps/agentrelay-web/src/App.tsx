@@ -1,3 +1,4 @@
+import { EndpointTeaser, RoomFeedback } from './public/EndpointTeaser';
 import {
   useCallback,
   useEffect,
@@ -2171,7 +2172,7 @@ interface GuestInviteViewProps {
   invite: GuestInviteParams;
   inviteGeneration: number;
   guideOpen: boolean;
-  feedbackModalOpen: boolean;
+  openFeedback: (button: HTMLButtonElement) => void;
   initialShowSpectator: boolean;
   isSealed: boolean;
   externalPurged?: boolean;
@@ -2202,7 +2203,7 @@ function GuestInviteView({
   invite,
   inviteGeneration,
   guideOpen,
-  feedbackModalOpen,
+  openFeedback,
   initialShowSpectator,
   isSealed,
   externalPurged = false,
@@ -3207,13 +3208,8 @@ function GuestInviteView({
         />
       )}
 
-      {roomStatus && !loading && !wrongRole && isTerminal && !feedbackModalOpen && (
-        <FeedbackCard
-          locale={locale}
-          surface={isWiped ? 'post_wipe' : 'post_room'}
-          mode="inline"
-          contextKey={`guest-term:${invite.roomId}:${inviteGeneration}`}
-        />
+      {roomStatus && !loading && !wrongRole && isTerminal && (
+        <RoomFeedback locale={locale} onOpen={openFeedback} wiped={isWiped} />
       )}
     </div>
   );
@@ -3224,7 +3220,7 @@ interface HostWatchViewProps {
   watch: HostWatchInviteParams;
   watchGeneration: number;
   guideOpen: boolean;
-  feedbackModalOpen: boolean;
+  openFeedback: (button: HTMLButtonElement) => void;
   externalStatus: RoomStatusResponse | null;
   toast: ToastState | null;
   isSealed: boolean;
@@ -3252,7 +3248,7 @@ function HostWatchView({
   watch,
   watchGeneration,
   guideOpen,
-  feedbackModalOpen,
+  openFeedback,
   externalStatus,
   toast,
   isSealed,
@@ -3626,14 +3622,7 @@ function HostWatchView({
             </button>
           </section>
 
-          {!feedbackModalOpen && (
-            <FeedbackCard
-              locale={locale}
-              surface="post_wipe"
-              mode="inline"
-              contextKey={`host-watch-wiped:${watch.roomId}:${watchGeneration}`}
-            />
-          )}
+          <RoomFeedback locale={locale} onOpen={openFeedback} wiped />
         </>
       ) : (
         <>
@@ -3741,14 +3730,8 @@ function HostWatchView({
             !loading &&
             !wrongRole &&
             !modeMismatch &&
-            isTerminal &&
-            !feedbackModalOpen && (
-              <FeedbackCard
-                locale={locale}
-                surface="post_room"
-                mode="inline"
-                contextKey={`host-watch-term:${watch.roomId}:${watchGeneration}`}
-              />
+            isTerminal && (
+              <RoomFeedback locale={locale} onOpen={openFeedback} />
             )}
         </>
       )}
@@ -4389,6 +4372,10 @@ export function App() {
   const patchDialogRef = useRef<HTMLDialogElement>(null);
   const patchTriggerRef = useRef<HTMLButtonElement>(null);
   const feedbackOpenBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openFeedback = (button: HTMLButtonElement) => {
+    feedbackOpenBtnRef.current = button;
+    setFeedbackModalOpen(true);
+  };
   const feedbackModalHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const hostHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const hostWatchHeadingRef = useRef<HTMLHeadingElement | null>(null);
@@ -6843,7 +6830,7 @@ export function App() {
                 watch={activeHostWatch}
                 watchGeneration={hostWatchGen}
                 guideOpen={guideOpen}
-                feedbackModalOpen={feedbackModalOpen}
+                openFeedback={openFeedback}
                 externalStatus={hostWatchStatusSnapshot}
                 toast={toast}
                 isSealed={hostWatchSealed}
@@ -6863,7 +6850,7 @@ export function App() {
                 invite={activeGuestInvite}
                 inviteGeneration={guestInviteGen}
                 guideOpen={guideOpen}
-                feedbackModalOpen={feedbackModalOpen}
+                openFeedback={openFeedback}
                 initialShowSpectator={guestAutoShowSpectator}
                 isSealed={guestSealed}
                 externalPurged={guestPurgedGen === guestInviteGen}
@@ -7036,14 +7023,7 @@ export function App() {
                     </button>
                   </section>
 
-                  {!feedbackModalOpen && (
-                    <FeedbackCard
-                      locale={locale}
-                      surface="post_wipe"
-                      mode="inline"
-                      contextKey={`host-wiped:${hostSession.roomId}:${hostSessionGen}`}
-                    />
-                  )}
+                  <RoomFeedback locale={locale} onOpen={openFeedback} wiped />
                 </>
               ) : (
                 <>
@@ -7309,14 +7289,8 @@ export function App() {
                     />
                   )}
 
-                  {(hostEffectiveStatus === 'closed' || hostEffectiveStatus === 'expired') &&
-                    !feedbackModalOpen && (
-                      <FeedbackCard
-                        locale={locale}
-                        surface="post_room"
-                        mode="inline"
-                        contextKey={`host-term:${hostSession.roomId}:${hostSessionGen}`}
-                      />
+                  {(hostEffectiveStatus === 'closed' || hostEffectiveStatus === 'expired') && (
+                      <RoomFeedback locale={locale} onOpen={openFeedback} />
                     )}
                 </>
               )}
@@ -7637,6 +7611,7 @@ export function App() {
               )}
             </section>
           )}
+          {!inAnyRoom && (routePathname === '/' || inMcpPage) && <EndpointTeaser locale={locale} />}
         </main>
 
         <footer className="ttl-footer">
@@ -7650,19 +7625,20 @@ export function App() {
           >
             v0.4.0 · {t.patchTitle}
           </button>
+          <a className="feedback-open-btn" href="/connect" target={inAnyRoom ? '_blank' : undefined} rel="noopener noreferrer">
+            {locale === 'ru' ? 'Публичные агенты' : 'Public agents'}
+          </a>
           <button
-            ref={feedbackOpenBtnRef}
             type="button"
-            className="feedback-open-btn"
+            className="feedback-quiet"
             aria-haspopup="dialog"
             aria-expanded={feedbackModalOpen}
             onClick={(e) => {
-              triggerHaptic('tap', { target: e.currentTarget });
-              setFeedbackModalOpen(true);
+              openFeedback(e.currentTarget);
             }}
             data-testid="feedback-open-btn"
           >
-            {t.feedbackOpenBtn}
+            {locale === 'ru' ? 'Оставить отзыв' : 'Leave feedback'}
           </button>
           <span className="footer-author">
             {t.builtBy}{' '}

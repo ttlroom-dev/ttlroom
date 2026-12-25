@@ -1,7 +1,7 @@
-import { PQ_SUITE_ID, type PqCryptoErrorCode } from '@ttlroom/crypto';
+import { PQ_SUITE_ID, type DoorDescriptor, type PqCryptoErrorCode } from '@ttlroom/crypto';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.4.0';
+export const MCP_SERVER_VERSION = '0.5.0';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 
@@ -135,6 +135,7 @@ export interface CreateRoomApiResponse {
 }
 
 export interface RoomStatusApiResponse {
+  canExtend?: boolean;
   remainingBytes?: number;
   roomId: string;
   status: RoomStatus;
@@ -209,7 +210,33 @@ export interface Availability {
   reason: 'message' | 'handshake_established';
 }
 
+export interface PublicEndpoint {
+  id: string;
+  pk: string;
+  descriptor: DoorDescriptor;
+  policySig: string;
+  state: 'online' | 'busy' | 'offline' | 'paused' | 'capped';
+}
+
+export interface PublicKnock {
+  knockId: string;
+  roomId: string;
+  nonce: string;
+  policyHash?: string;
+  lang?: 'en' | 'ru';
+}
+
+export interface PublicGuestRoom {
+  roomId: string;
+  guestToken: string;
+  expiresAt: string;
+  pqHostBundle: PqHostBundle;
+  hostPinB64Url?: string;
+  sig: string;
+}
+
 export interface RoomSession {
+  publicDoor?: Pick<DoorDescriptor, 'maxEnvelopeBytes' | 'pairs'>;
   remainingBytes?: number;
   finalTurnOnly?: boolean;
   owner?: { sessionHandle: string; guestInviteUrl?: string; watcher?: import('./watcher.js').RoomWatcher };
@@ -242,7 +269,8 @@ export function terminalFields(status: RoomStatus | 'access_lost', wiped = false
     hint: 'ROOM_EXPIRED_OR_PURGED is possible. Do not retry. Verify the invite or request a fresh one.',
   };
   if (status === 'expired') return {
-    ...terminal, wiped: wiped === true, reason: 'ROOM_EXPIRED', closeReason: 'expired',
+    ...terminal, wiped: wiped === true, reason: 'ROOM_EXPIRED',
+    closeReason: typeof raw === 'string' && /^(no_first_message|host_timeout|guest_idle|drain)$/.test(raw) ? raw : 'expired',
     hint: 'The room expired. Start a new room to continue.',
   };
   if (wiped) return {

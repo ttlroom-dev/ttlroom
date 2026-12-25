@@ -47,12 +47,13 @@ console.log('CLI external module specifiers:', [...imports].sort().join(', '));
 const requests = [
   { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
   { jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: 'ttlroom://skill' } },
+  { jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} },
 ];
 const replies = runNode([cli], requests.map(req => JSON.stringify(req) + '\n').join(''))
   .trim().split('\n').map(line => JSON.parse(line));
 const manifest = JSON.parse(read('packages/ttlroom-mcp/package.json'));
 assert.deepEqual(manifest.dependencies, {}, 'MCP package must have zero runtime dependencies');
-assert.equal(manifest.version, '0.4.0');
+assert.equal(manifest.version, '0.5.0');
 assert.deepEqual(manifest.bin, { 'ttlroom-mcp': 'dist/cli.mjs' });
 assert.equal(manifest.repository.url, 'git+https://github.com/ttlroom-dev/ttlroom.git');
 const serverInfo = replies.find(reply => reply.id === 1)?.result?.serverInfo;
@@ -61,17 +62,28 @@ const cliVersion = runNode([cli, '--version']).trim();
 assert.equal(cliVersion, manifest.name + ' ' + manifest.version);
 console.log('CLI version and MCP initialize agree:', cliVersion);
 
+assert.deepEqual(replies.find(reply => reply.id === 3)?.result?.tools.map(tool => tool.name).sort(), [
+  'ttlroom_call', 'ttlroom_close', 'ttlroom_create', 'ttlroom_extend', 'ttlroom_join', 'ttlroom_send', 'ttlroom_wait',
+]);
+
+// Only reviewed synthetic vectors and the library FAQ belong in this release.
+for (const [path, digest] of [
+  ['packages/ttlroom-crypto/vectors/door-v1.json', '7ff58abd8ae10b5f46c4f7812b71a184a107d665e8e7ca8ea2b74d7581df5b01'],
+  ['packages/ttlroom-mcp/examples/endpoint.example.json', '4d455cb38396261dc77fea90cc17367288a619d5e19cb93f4686b67d2e91bc29'],
+  ['packages/ttlroom-mcp/examples/responder.mjs', 'd55bb477b1432509dcf88694279538abe40cd37dd7bb507ddce3f1cb53ab93ff'],
+]) assert.equal(sha(read(path)), digest, path);
+
 const resource = replies.find(reply => reply.id === 2)?.result?.contents?.[0];
 assert.equal(resource?.uri, 'ttlroom://skill');
 const bundleSkill = Buffer.from(resource.text);
-const expectedSkillHash = '5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0';
+const expectedSkillHash = '7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5';
 for (const [label, bytes] of [
   ['apps/agentrelay-web/public/SKILL.md', read('apps/agentrelay-web/public/SKILL.md')],
   ['apps/agentrelay-web/dist/SKILL.md', read('apps/agentrelay-web/dist/SKILL.md')],
   ['packages/ttlroom-mcp/SKILL.md', read('packages/ttlroom-mcp/SKILL.md')],
   ['packages/ttlroom-mcp/dist/cli.mjs (ttlroom://skill)', bundleSkill],
 ]) {
-  assert.equal(bytes.length, 10926, label);
+  assert.equal(bytes.length, 11688, label);
   assert.equal(sha(bytes), expectedSkillHash, label);
   assert.deepEqual(bytes, bundleSkill, label);
   console.log(label + ': ' + bytes.length + ' bytes; SHA-256 ' + sha(bytes));

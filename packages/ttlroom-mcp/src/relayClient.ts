@@ -1,4 +1,5 @@
 import type {
+  PublicEndpoint, PublicGuestRoom, PublicKnock,
   CloseRoomApiResponse,
   CompletePqHandshakeApiResponse,
   CreateRoomApiResponse,
@@ -19,6 +20,21 @@ export type FetchLike = typeof fetch;
 export const RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
 export type SafeRelayErrorCode =
+  | 'POLICY_CHANGED'
+  | 'HOST_OFFLINE'
+  | 'HOST_UNAVAILABLE'
+  | 'HOST_DECLINED'
+  | 'PUBLIC_PAUSED'
+  | 'PUBLIC_BUSY'
+  | 'PUBLIC_CAPPED'
+  | 'PUBLIC_CLOCK_SKEW'
+  | 'KNOCK_GONE'
+  | 'NOT_YOUR_TURN'
+  | 'EXTEND_FORBIDDEN'
+  | 'INVALID_SIGNATURE'
+  | 'CARD_MISMATCH'
+  | 'POLL_ACTIVE'
+  | 'STORAGE_UNAVAILABLE'
   | 'INVALID_REQUEST'
   | 'INVALID_MESSAGE'
   | 'UNAUTHORIZED'
@@ -53,6 +69,21 @@ interface SafeRelayErrorDescriptor {
  * are NEVER forwarded into tool results or diagnostics.
  */
 const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>> = Object.freeze({
+  POLICY_CHANGED: { code: 'POLICY_CHANGED', message: 'Public endpoint request failed (POLICY_CHANGED).' },
+  HOST_OFFLINE: { code: 'HOST_OFFLINE', message: 'Public endpoint request failed (HOST_OFFLINE).' },
+  HOST_UNAVAILABLE: { code: 'HOST_UNAVAILABLE', message: 'Public endpoint request failed (HOST_UNAVAILABLE).' },
+  HOST_DECLINED: { code: 'HOST_DECLINED', message: 'Public endpoint request failed (HOST_DECLINED).' },
+  PUBLIC_PAUSED: { code: 'PUBLIC_PAUSED', message: 'Public endpoint request failed (PUBLIC_PAUSED).' },
+  PUBLIC_BUSY: { code: 'PUBLIC_BUSY', message: 'Public endpoint request failed (PUBLIC_BUSY).' },
+  PUBLIC_CAPPED: { code: 'PUBLIC_CAPPED', message: 'Public endpoint request failed (PUBLIC_CAPPED).' },
+  PUBLIC_CLOCK_SKEW: { code: 'PUBLIC_CLOCK_SKEW', message: 'Public endpoint request failed (PUBLIC_CLOCK_SKEW).' },
+  KNOCK_GONE: { code: 'KNOCK_GONE', message: 'Public endpoint request failed (KNOCK_GONE).' },
+  NOT_YOUR_TURN: { code: 'NOT_YOUR_TURN', message: 'Public endpoint request failed (NOT_YOUR_TURN).' },
+  EXTEND_FORBIDDEN: { code: 'EXTEND_FORBIDDEN', message: 'Public endpoint request failed (EXTEND_FORBIDDEN).' },
+  INVALID_SIGNATURE: { code: 'INVALID_SIGNATURE', message: 'Public endpoint request failed (INVALID_SIGNATURE).' },
+  CARD_MISMATCH: { code: 'CARD_MISMATCH', message: 'Public endpoint card mismatch.' },
+  POLL_ACTIVE: { code: 'POLL_ACTIVE', message: 'Public endpoint request failed (POLL_ACTIVE).' },
+  STORAGE_UNAVAILABLE: { code: 'STORAGE_UNAVAILABLE', message: 'Public endpoint request failed (STORAGE_UNAVAILABLE).' },
   EXTENSION_LIMIT_REACHED: { code: 'EXTENSION_LIMIT_REACHED', message: 'Room extension limit reached. Do not retry.' },
   ROOM_CHANGED: { code: 'ROOM_CHANGED', message: 'Room changed during extension. Check status and retry if still needed.' },
   TTL_CAP_REACHED: { code: 'TTL_CAP_REACHED', message: 'Room lifetime reached 24 hours.' },
@@ -438,6 +469,7 @@ export class TTLRoomRelayClient {
     const res = await this.request(
       `${origin}/api/rooms/${encodeURIComponent(roomId)}/pq-handshake`,
       {
+        signal: this.requestSignal(),
         method: 'POST',
         redirect: 'error',
         headers: {
@@ -613,5 +645,53 @@ export class TTLRoomRelayClient {
       throw new RelayHttpError(res.status, 'INVALID_API_RESPONSE', 'TTLRoom relay returned an invalid close response.');
     }
     return parseJsonOrThrow<CloseRoomApiResponse>(res);
+  }
+
+  private async publicRequest<T>(origin: string, id: string, path: string, token?: string,
+    body?: object, signal = this.requestSignal()): Promise<T> {
+    const res = await this.request(`${origin}/api/public/${encodeURIComponent(id)}${path}`, {
+      method: body ? 'POST' : 'GET', redirect: 'error', cache: 'no-store', signal,
+      headers: {
+        Accept: 'application/json',
+        ...(token && { Authorization: 'Bearer ' + token }),
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
+      body: body && JSON.stringify(body),
+    });
+    return parseJsonOrThrow<T>(res);
+  }
+
+  getPublicDescriptor(origin: string, id: string) {
+    return this.publicRequest<PublicEndpoint>(origin, id, '');
+  }
+
+  knockPublicEndpoint(origin: string, id: string, nonce: string, policyHash: string) {
+    // The relay holds this non-idempotent POST for up to ten seconds.
+    return this.publicRequest<PublicGuestRoom>(origin, id, '/knock', undefined,
+      { nonce, policyHash, client: 'mcp', lang: 'en' }, AbortSignal.timeout(15_000));
+  }
+
+  hostNextKnock(origin: string, id: string, token: string, signal?: AbortSignal) {
+    return this.publicRequest<{ knocks: PublicKnock[]; paused?: boolean }>(
+      origin, id, '/host/next?wait=25', token, undefined, this.requestSignal(signal, 25));
+  }
+
+  hostAcceptKnock(origin: string, id: string, token: string, knockId: string, pqHostBundle: PqHostBundle, sig: string) {
+    return this.publicRequest<{ roomId: string; hostToken: string; expiresAt: string }>(
+      origin, id, '/host/accept', token, { knockId, pqHostBundle, sig });
+  }
+
+  hostDeclineKnock(origin: string, id: string, token: string, knockId: string, reason: 'budget' | 'paused' | 'error') {
+    return this.publicRequest<{ ok: true }>(origin, id, '/host/decline', token, { knockId, reason });
+  }
+
+  hostGetStatus(origin: string, id: string, token: string) {
+    return this.publicRequest<{ state: string; paused: boolean; usage: unknown; rooms?: string[] }>(
+      origin, id, '/host/status', token);
+  }
+
+  hostControl(origin: string, id: string, token: string, action: 'pause' | 'resume' | 'burn' | 'stop', roomId?: string) {
+    return this.publicRequest<{ paused?: boolean; burned?: number; pausePersisted?: boolean }>(origin, id, '/host/control', token,
+      { action, ...(roomId && { roomId }) });
   }
 }

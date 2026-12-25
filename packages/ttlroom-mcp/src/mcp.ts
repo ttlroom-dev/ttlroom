@@ -141,7 +141,12 @@ export class TTLRoomMcpServer {
         },
       };
     });
-    this.executeTool = options.executeTool ?? ((name, args) => this.executor.execute(name, args));
+    // Public credentials and peer data stay in this stdio process even in bridge mode.
+    this.executeTool = (name, args) => {
+      const local = name === 'ttlroom_call' || this.executor.sessionStore.isPublic(args.roomId) ||
+        this.executor.sessionStore.isPublic(args.sessionId);
+      return !local && options.executeTool ? options.executeTool(name, args) : this.executor.execute(name, args);
+    };
     this.maxFrameBytes =
       typeof options.maxFrameBytes === 'number' &&
       Number.isFinite(options.maxFrameBytes) &&
@@ -156,6 +161,7 @@ export class TTLRoomMcpServer {
   }
 
   shutdown(): void {
+    this.executor.publicCalls.clear();
     this.executor.sessionStore.zeroAll();
   }
 

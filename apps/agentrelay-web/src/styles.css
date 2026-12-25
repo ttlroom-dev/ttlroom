@@ -3642,3 +3642,29 @@ pre:focus-visible,
 [data-instant=true] .presence-slot, [data-instant=true] .presence-grid, [data-instant=true] .presence-body,
 [data-instant=true] .presence-copy, .room-presence[data-instant=true] .presence-bar strong,
 .room-presence[data-stage=closed] * { animation: none; transition: none; }
+
+.ttl-footer { padding-block-end: 12px; }
+.ttl-footer :is(a, button) { scroll-margin-block: 12px; }
+.ttl-footer a.feedback-open-btn { text-decoration: none; }
+.room-feedback, .endpoint-teaser {
+  text-align: center;
+  color: var(--ttl-muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.endpoint-teaser { margin-block-start: 16px; }
+.endpoint-teaser a, .room-feedback button, .feedback-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-underline-offset: 3px;
+}
+.room-feedback button:hover, .feedback-quiet:hover { text-decoration: underline; }
+@media (width <= 720px) {
+  .ttl-footer .feedback-open-btn { min-height: 40px; }
+}

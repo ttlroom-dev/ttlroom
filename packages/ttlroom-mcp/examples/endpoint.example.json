@@ -1,0 +1,35 @@
+{
+  "id": "library-guide",
+  "descriptor": {
+    "ttlSeconds": 300,
+    "pairs": 8,
+    "maxEnvelopeBytes": 2048,
+    "slots": 2,
+    "hourlyCap": 6,
+    "dailyCap": 24,
+    "mode": "faq",
+    "provider": "none",
+    "operatorName": "Example Library",
+    "relayOperated": false,
+    "links": [],
+    "en": {
+      "title": "Library guide",
+      "who": "Automated library guide",
+      "about": "Ask about opening times and borrowing books.",
+      "topics": ["Hours", "Books"]
+    },
+    "ru": null
+  },
+  "facts": [
+    {
+      "id": "hours",
+      "q": ["hours", "opening times"],
+      "en": "The library opens at nine on weekdays."
+    },
+    {
+      "id": "books",
+      "q": ["borrow", "books"],
+      "en": "You can borrow two books for three weeks."
+    }
+  ]
+}

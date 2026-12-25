@@ -1,3 +1,4 @@
+import { publicHost, hostErrorMessage } from './publicHost.js';
 import { closeSync, fstatSync, readSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { endpoint, IpcError, request, validateProfile } from './ipc.js';
@@ -27,6 +28,16 @@ function startStdioServer(server = new TTLRoomMcpServer()): void {
 
 function main(): void {
   const command = process.argv[2];
+  if (command === 'public-host') {
+    const stop = new AbortController();
+    process.once('SIGINT', () => stop.abort());
+    process.once('SIGTERM', () => stop.abort());
+    void publicHost(process.argv.slice(3), console.log, stop.signal).catch(error => {
+      console.error(hostErrorMessage(error));
+      process.exitCode = 1;
+    });
+    return;
+  }
   if (command && ['watch', 'status', 'bridge', 'import-invite', 'export-invite'].includes(command)) {
     void runOwnerCommand(command).catch(error => {
       console.error(error instanceof IpcError ? error.message : 'IPC_REQUEST_FAILED');

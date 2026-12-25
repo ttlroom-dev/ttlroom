@@ -58,6 +58,7 @@ export type SessionLookupResult =
  * Enforces both passive unref'd TTL expiry timers and use-time expiry erasure.
  */
 export class RoomSessionStore {
+  private readonly publicRooms = new Set<string>();
   private readonly sessions = new Map<string, RoomSession>();
   private readonly closedOwners = new Map<string, ClosedEntry>();
   private readonly closedGuests = new Map<string, ClosedEntry>();
@@ -140,7 +141,7 @@ export class RoomSessionStore {
     const session = this.sessions.get(roomId);
     if (!session || this.now() < session.expiresAtMs) return;
     const observe = this.observeExpiry;
-    if (!observe || session.closed || session.owner || session.finalTurnOnly ||
+    if (session.publicDoor || !observe || session.closed || session.owner || session.finalTurnOnly ||
         !(this.now() < Date.parse(session.createdAt) + 86_400_000)) {
       this.zeroAndDeleteIfSame(session, true);
       return;
@@ -176,7 +177,7 @@ export class RoomSessionStore {
   }
 
   updateExpiry(session: RoomSession, expiresAt: unknown): void {
-    if (this.sessions.get(session.roomId) !== session || session.closed || typeof expiresAt !== 'string') return;
+    if (session.publicDoor || this.sessions.get(session.roomId) !== session || session.closed || typeof expiresAt !== 'string') return;
     const ms = Date.parse(expiresAt);
     // A status read started before an extension can finish after the SSE event.
     if (!Number.isFinite(ms) || ms <= this.now() || ms <= session.expiresAtMs ||
@@ -186,7 +187,18 @@ export class RoomSessionStore {
     this.scheduleExpiry(session.roomId, ms, () => { void this.refreshIfDue(session.roomId); });
   }
 
+  isPublic(roomId: unknown): boolean {
+    return typeof roomId === 'string' && (!!this.sessions.get(roomId)?.publicDoor || this.publicRooms.has(roomId));
+  }
+
   set(session: RoomSession): void {
+    // Keep only a bounded room-id marker after erasure, including access-loss errors.
+    this.publicRooms.delete(session.roomId);
+    if (session.publicDoor) {
+      if (session.owner) throw new Error('Public rooms cannot have an owner');
+      this.publicRooms.add(session.roomId);
+      if (this.publicRooms.size > MAX_EXPIRED_TOMBSTONES) this.publicRooms.delete(this.publicRooms.values().next().value!);
+    }
     this.watchEnds.delete(session.roomId);
     this.expiredTombstones.delete(session.roomId);
     this.clearTimer(session.roomId);
@@ -383,6 +395,7 @@ export class RoomSessionStore {
       this.wipeSessionFields(session);
     }
     this.sessions.clear();
+    this.publicRooms.clear();
     for (const roomId of this.closedOwners.keys()) {
       this.removeClosedHandle(roomId);
     }

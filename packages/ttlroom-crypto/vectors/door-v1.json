@@ -1,0 +1,169 @@
+{
+  "version": "ttlroom-door-v1",
+  "testSeed": "32 zero bytes",
+  "origin": "https://relay.example",
+  "canonical": "[1,300,8,2048,2,6,24,\"faq\",\"none\",\"Café Library\",true,[\"https://library.example/guide\"],[\"Library guide\",\"Automated help desk\",\"Ask about books and opening hours.\",[\"Books\",\"Hours\"]],[\"Библиотека\",\"Автоматический справочник\",\"Отвечает на вопросы о книгах и часах работы.\",[\"Книги\",\"Расписание\"]]]",
+  "policyHashWithoutRu": "12NAMW1pld2JjZBO9w1q2UOpWlIieSM1iBXhKd87h6A",
+  "policyPreimage": "ttlroom-door-policy-v1\nhttps://relay.example\nlibrary-1\npem_H6V6271HTylV5MH3YKIHFUupl_-r6F8W8b8pJbI\n",
+  "acceptPreimage": "ttlroom-doorbell-accept-v1\nhttps://relay.example\nlibrary-1\nrm_PublicTestVector0001\nAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\niyXSH91EVQOfwkMU5p4EFbH3cZM0KmN4V30BgLe-Pe0\npem_H6V6271HTylV5MH3YKIHFUupl_-r6F8W8b8pJbI\n",
+  "wire": {
+    "showcase": {
+      "id": "library-1",
+      "pk": "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik"
+    },
+    "endpoint": {
+      "id": "library-1",
+      "pk": "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2ik",
+      "descriptor": {
+        "ttlSeconds": 300,
+        "pairs": 8,
+        "maxEnvelopeBytes": 2048,
+        "slots": 2,
+        "hourlyCap": 6,
+        "dailyCap": 24,
+        "mode": "faq",
+        "provider": "none",
+        "operatorName": "Café Library",
+        "relayOperated": true,
+        "links": [
+          "https://library.example/guide"
+        ],
+        "en": {
+          "title": "Library guide",
+          "who": "Automated help desk",
+          "about": "Ask about books and opening hours.",
+          "topics": [
+            "Books",
+            "Hours"
+          ]
+        },
+        "ru": {
+          "title": "Библиотека",
+          "who": "Автоматический справочник",
+          "about": "Отвечает на вопросы о книгах и часах работы.",
+          "topics": [
+            "Книги",
+            "Расписание"
+          ]
+        }
+      },
+      "policySig": "PNINurydXpUyprq6PPicx6R_lv0LZl8C_NyA7dgmQQlVnhE8iFbPWSKoSrJOzEj5EmVyReCbI2EsDFT8EAj6Cw",
+      "state": "online",
+      "usage": {
+        "slots": 2,
+        "active": 0
+      }
+    },
+    "knock": {
+      "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "policyHash": "pem_H6V6271HTylV5MH3YKIHFUupl_-r6F8W8b8pJbI",
+      "client": "web",
+      "lang": "en"
+    },
+    "next": {
+      "knocks": [
+        {
+          "knockId": "knock-example-1",
+          "roomId": "rm_PublicTestVector0001",
+          "nonce": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "policyHash": "pem_H6V6271HTylV5MH3YKIHFUupl_-r6F8W8b8pJbI",
+          "client": "web",
+          "lang": "en"
+        }
+      ],
+      "paused": false,
+      "usage": {
+        "active": 1,
+        "usedHour": 0,
+        "usedDay": 0
+      }
+    },
+    "accept": {
+      "knockId": "knock-example-1",
+      "pqHostBundle": {
+        "suite": "ml-kem-768-x25519-hkdf-sha256",
+        "kemPublicKeyB64Url": "KYqhDUI8jdoGnQK8WebN8DoJa4s9pMq5uAykoUkHZyzO8exPryNKC8W36dRz8rMTOzsmodF1y2engFkZaZwC92UxuZxfiRgHBLtMpFNcW4lyZ5xmCgfF5RS4cAnIYuuPUVdpXvs_xAqd72uBwcwCokmuTwlK0Nm9NIXBwcaAgFIKfIxjIDLO5zgVTlxRdsB9pWAkd2pDD-durPZlo_e4MhAiFbyC8Qk5yDVXBDNqj6wdgeS7BIWqXXx01rWbvlxelyoNi6xBG1W11VV81oChqPcbTrhrxIyaBQlzGlS9nXKQsnlj5DctybGZz9ysCwGs0opiOVES5MQ2SNYixIyCNNAUQOjMN2ySfyOlr8msBHTGYidOQkUlyFUuzjs_4mUW3pAbx9UVveiVWOYmyVyAuTNC-AEABPOebGyUhxxeNEyrOWbINfmpalmv0xxAKGs4scGnhHC6uUdRiTRFPOhnNqkZ8fWm1RCob1RU_DmAy1x2W9K9X3s2sUENZjXIzrR8TdoNdqKOrJOcccMCSASGbHFiZlhEIWPCwiEX5QrO_OY3iphWUjAqTvDCzgzHFrd5bitrLjd336GsPaJZoxtam1MPjLY4qBpirDAYSauvlacwG9owBokJv9t-Z9vMuzilVRolsaOg9oV0itV1PYiA8AFsYnSGFmOExVcf4jZZADZNA4MR4th12zZmhpMrXsYCQwo2noem71wzh4ZleCW9TAV6zrkj6wk15pBeY7TO1_gIV6dz3WSxUNJmEuqawSBS2yAXvxhDzLSzKBtpDccorfqFwAKBuOPAkoczX4VrT8KJL2mi9XkhraAZFMQJiGYtV3aWYqeGNRubZkk9q3lZTZht4hANZboP9OpYuBU40kpENaJY-sJUBKp_QfZYsThQZeFY3LYBFXMnIPQEWaqsFeQGlTqQrFKZfRzNBwBg78ZdueZTNURn-tVuxxPIbnVAxCOs8mafUvpvSsaIjYce8-hHwCmoqvu5LheySqB5sfQZumF1tEKvsRkJ1KVrcKAzWyhzkhiqfJNI4sPC8-s9FaQeZBfA3ZS_6yFBmzEae7E6GAu-gzIYqaaxdEfMhfIlhZWHpzB3BJrLz9RNDwJUOOFdFTgnDVhuG_gxkqlFnPY8DpcvhSl2eYMezxIVCYUcuDQPbxB7D6Gg79GzaoGJvAhcT1y3hOVT9BuRj4A5fOGVb3hb7jd8qaqL5pmK2jDCa3w9jGtVJUzJYgOyDEKu4KxOHrtAjkmp4_h50KsHhetwJUJdEwWiKZwBXhINFjsOGUlM5XJT0CRtGCdFy4GXq3Q4s8G7eXK-xaMG66NWeFXAFGmf72WuVMdwoNhcGEAM9kKu3GYHd7pLE4UCvVp4EvYh-EpIKWuY3UMitvFYKLio8OAKi6RKU8OosUNXGwdAq9Vn2vHN6cecIEttXiWdF2ajG7vLTmoFz0UCF2swHBwvQSR3UBV7zshegJswpNYNd0fN0PW5mqjIJph1F3k6qoCAoLEkqFWN9yu-N7dfTtu2voIW1sYz-ysigOJRE9hpXkNIHD7rOX6xklBSKbZ6IB6ok8PiyzLai8NC-k3qBXg",
+        "x25519PublicKeyB64Url": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8"
+      },
+      "sig": "VbtBrU7Ak4pd0WtaxP-0yCwjbYSARGF6ZqmNLb6M3czVnl2o9_ze9qBSyDLJ8QFqygyA5ZIOT3dv_GerqqzkAA"
+    },
+    "hostCreated": {
+      "roomId": "rm_PublicTestVector0001",
+      "hostToken": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "expiresAt": "2030-01-01T00:05:00.000Z"
+    },
+    "guestCreated": {
+      "roomId": "rm_PublicTestVector0001",
+      "guestToken": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "expiresAt": "2030-01-01T00:05:00.000Z",
+      "pqHostBundle": {
+        "suite": "ml-kem-768-x25519-hkdf-sha256",
+        "kemPublicKeyB64Url": "KYqhDUI8jdoGnQK8WebN8DoJa4s9pMq5uAykoUkHZyzO8exPryNKC8W36dRz8rMTOzsmodF1y2engFkZaZwC92UxuZxfiRgHBLtMpFNcW4lyZ5xmCgfF5RS4cAnIYuuPUVdpXvs_xAqd72uBwcwCokmuTwlK0Nm9NIXBwcaAgFIKfIxjIDLO5zgVTlxRdsB9pWAkd2pDD-durPZlo_e4MhAiFbyC8Qk5yDVXBDNqj6wdgeS7BIWqXXx01rWbvlxelyoNi6xBG1W11VV81oChqPcbTrhrxIyaBQlzGlS9nXKQsnlj5DctybGZz9ysCwGs0opiOVES5MQ2SNYixIyCNNAUQOjMN2ySfyOlr8msBHTGYidOQkUlyFUuzjs_4mUW3pAbx9UVveiVWOYmyVyAuTNC-AEABPOebGyUhxxeNEyrOWbINfmpalmv0xxAKGs4scGnhHC6uUdRiTRFPOhnNqkZ8fWm1RCob1RU_DmAy1x2W9K9X3s2sUENZjXIzrR8TdoNdqKOrJOcccMCSASGbHFiZlhEIWPCwiEX5QrO_OY3iphWUjAqTvDCzgzHFrd5bitrLjd336GsPaJZoxtam1MPjLY4qBpirDAYSauvlacwG9owBokJv9t-Z9vMuzilVRolsaOg9oV0itV1PYiA8AFsYnSGFmOExVcf4jZZADZNA4MR4th12zZmhpMrXsYCQwo2noem71wzh4ZleCW9TAV6zrkj6wk15pBeY7TO1_gIV6dz3WSxUNJmEuqawSBS2yAXvxhDzLSzKBtpDccorfqFwAKBuOPAkoczX4VrT8KJL2mi9XkhraAZFMQJiGYtV3aWYqeGNRubZkk9q3lZTZht4hANZboP9OpYuBU40kpENaJY-sJUBKp_QfZYsThQZeFY3LYBFXMnIPQEWaqsFeQGlTqQrFKZfRzNBwBg78ZdueZTNURn-tVuxxPIbnVAxCOs8mafUvpvSsaIjYce8-hHwCmoqvu5LheySqB5sfQZumF1tEKvsRkJ1KVrcKAzWyhzkhiqfJNI4sPC8-s9FaQeZBfA3ZS_6yFBmzEae7E6GAu-gzIYqaaxdEfMhfIlhZWHpzB3BJrLz9RNDwJUOOFdFTgnDVhuG_gxkqlFnPY8DpcvhSl2eYMezxIVCYUcuDQPbxB7D6Gg79GzaoGJvAhcT1y3hOVT9BuRj4A5fOGVb3hb7jd8qaqL5pmK2jDCa3w9jGtVJUzJYgOyDEKu4KxOHrtAjkmp4_h50KsHhetwJUJdEwWiKZwBXhINFjsOGUlM5XJT0CRtGCdFy4GXq3Q4s8G7eXK-xaMG66NWeFXAFGmf72WuVMdwoNhcGEAM9kKu3GYHd7pLE4UCvVp4EvYh-EpIKWuY3UMitvFYKLio8OAKi6RKU8OosUNXGwdAq9Vn2vHN6cecIEttXiWdF2ajG7vLTmoFz0UCF2swHBwvQSR3UBV7zshegJswpNYNd0fN0PW5mqjIJph1F3k6qoCAoLEkqFWN9yu-N7dfTtu2voIW1sYz-ysigOJRE9hpXkNIHD7rOX6xklBSKbZ6IB6ok8PiyzLai8NC-k3qBXg",
+        "x25519PublicKeyB64Url": "Z13VdO13iTELPS52gfN5C0ZsdzsVIf7PNld5WDcepS8"
+      },
+      "hostPinB64Url": "iyXSH91EVQOfwkMU5p4EFbH3cZM0KmN4V30BgLe-Pe0",
+      "sig": "VbtBrU7Ak4pd0WtaxP-0yCwjbYSARGF6ZqmNLb6M3czVnl2o9_ze9qBSyDLJ8QFqygyA5ZIOT3dv_GerqqzkAA"
+    },
+    "decline": {
+      "knockId": "knock-example-1",
+      "reason": "budget"
+    },
+    "control": {
+      "action": "burn",
+      "roomId": "rm_PublicTestVector0001"
+    },
+    "report": {
+      "category": "spam",
+      "lang": "en"
+    },
+    "error": {
+      "error": {
+        "code": "POLICY_CHANGED",
+        "message": "Policy changed"
+      }
+    },
+    "stop": {
+      "action": "stop"
+    }
+  },
+  "invalid": {
+    "pk": "O2onvM62pC1io6jQKm8Nc2UyFXcd4kOmOsBIoYtZ2il",
+    "sig": "VbtBrU7Ak4pd0WtaxP-0yCwjbYSARGF6ZqmNLb6M3czVnl2o9_ze9qBSyDLJ8QFqygyA5ZIOT3dv_GerqqzkAB",
+    "wrongPin": "iyXSH91EVQOfwkMU5p4EFbH3cZM0KmN4V30BgLe-Pew",
+    "wrongNonce": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM",
+    "wrongPolicyHash": "Jc0zgfAduG1RNFhhue9e0uceIZCyXvWPqQEHodcepAY",
+    "wrongRoomId": "rm_PublicTestVector0002",
+    "policySigMissingLf": "G9x2aa0qw0ycm3598t88UuGBhuQqo6c6dYibwpYMU0YrXk2VvfP0TagOYturkqOkM6VdTkjY8VPnNaimWHrfBA",
+    "acceptSigMissingLf": "E2v9cxJBMrTMxpPr6-4GEIpYD2mEM9y5XvWa-dBsQ4mPr4u9KWqbuCd7pWuNu-YgA9wAB6J-bXIiLVB2iA5JAQ",
+    "about": "About the \udb40\udc00 library",
+    "titles": [
+      "Li\u200bbrary",
+      "Li\u2028brary"
+    ],
+    "operatorNames": [
+      " Library",
+      "Library "
+    ],
+    "oversizedLink": {
+      "prefix": "https://example.com/",
+      "repeat": "a",
+      "count": 100000
+    },
+    "lowOrderKeys": [
+      "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o",
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+      "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU",
+      "7P_______________________________________38",
+      "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_IU",
+      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA_o",
+      "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+      "7v_______________________________________38",
+      "7v________________________________________8",
+      "7f_______________________________________38",
+      "7f________________________________________8",
+      "7P________________________________________8"
+    ]
+  }
+}

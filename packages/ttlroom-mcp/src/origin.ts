@@ -1,4 +1,4 @@
-import { e2eeKeyChecksum } from '@ttlroom/crypto';
+import { e2eeKeyChecksum, isValidDoorOrigin, isValidDoorSlug, isValidDoorPublicKey, type DoorOriginOptions } from '@ttlroom/crypto';
 import {
   base64UrlToBytes,
   isValidCapabilityToken,
@@ -393,4 +393,13 @@ export function buildPqGuestInviteUrl(
   hostPinB64Url: string,
 ): string {
   return `${origin}/r/${encodeURIComponent(roomId)}#g=${encodeURIComponent(guestToken)}&p=${encodeURIComponent(hostPinB64Url)}`;
+}
+
+export function parsePublicEndpointUrl(value: unknown, allowedOrigin: string, options?: DoorOriginOptions) {
+  if (typeof value !== 'string' || !isValidDoorOrigin(allowedOrigin, options)) return null;
+  // Compare the original spelling, before URL can normalize paths, credentials or empty queries.
+  const match = value.match(/\/a\/([^/]+)#pk=([A-Za-z0-9_-]{43})$/);
+  if (!match || value !== allowedOrigin + match[0]) return null;
+  const [, id, pk] = match;
+  return isValidDoorSlug(id) && isValidDoorPublicKey(pk) ? { origin: allowedOrigin, id, pk } : null;
 }

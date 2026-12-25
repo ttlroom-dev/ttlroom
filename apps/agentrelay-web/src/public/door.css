@@ -1,0 +1,675 @@
+/* Public endpoints reuse the site's Daylight palette and native font stacks. */
+html:has(.door),
+body:has(.door) {
+  transition: none;
+}
+.door {
+  --ttl-door-ease: cubic-bezier(0.32, 0, 0.24, 1);
+  max-width: 1088px;
+  margin: auto;
+  padding: 16px 24px 56px;
+  font-size: 16px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.door * {
+  min-width: 0;
+  scroll-margin-block: 88px 14px;
+}
+.door :focus-visible {
+  outline: 2px solid var(--ttl-focus-ring);
+  outline-offset: 3px;
+}
+.door :is(h1, h2, h3, p, ol, ul) {
+  margin: 0;
+}
+.door h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+}
+.door h2 {
+  font-size: 25px;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.door h3 {
+  font-size: 17px;
+  letter-spacing: -0.015em;
+}
+.door :is(ol, ul) {
+  padding-left: 22px;
+}
+.door li + li {
+  margin-top: 7px;
+}
+.door p,
+.door-meta,
+.door small,
+.door-fixed {
+  color: var(--ttl-muted);
+}
+.door-meta {
+  font-size: 14px;
+}
+.door button,
+.door a.door-primary,
+.door .door-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-weight: 550;
+  font-size: 14px;
+  line-height: 1.3;
+  text-decoration: none;
+  color: var(--ttl-ink);
+  background: var(--ttl-surface);
+  border: 1px solid var(--ttl-muted-light);
+  border-radius: 999px;
+  min-height: 42px;
+  min-width: 42px;
+  padding: 9px 17px;
+  cursor: pointer;
+}
+.door button:hover:enabled {
+  background: var(--ttl-chip-bg);
+}
+.door button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.door button.door-primary,
+.door a.door-primary {
+  background: var(--ttl-ink);
+  color: var(--ttl-paper);
+  border-color: var(--ttl-ink);
+  box-shadow: var(--ttl-shadow-btn);
+}
+.door button.door-primary:hover:enabled,
+.door a.door-primary:hover {
+  background: var(--ttl-ink-soft);
+}
+.door button.door-quiet,
+.door .door-nav button,
+.door .door-brand {
+  background: none;
+  border: 0;
+  color: var(--ttl-muted);
+  padding: 6px;
+}
+.door .door-brand {
+  font-size: 19px;
+  letter-spacing: -0.04em;
+  color: var(--ttl-ink);
+  margin-right: auto;
+}
+.door-nav {
+  position: sticky;
+  top: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  height: 56px;
+  border-radius: 999px;
+  background: var(--ttl-glass-capsule);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--ttl-hairline);
+  box-shadow: var(--ttl-shadow-capsule);
+}
+.door :is(main, .door-card, .door-stage, .door-drawer form) {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.door main {
+  margin: 26px auto 0;
+  gap: 22px;
+}
+.door-chat {
+  max-width: 690px;
+}
+.door-card {
+  border-radius: 24px;
+  background: var(--ttl-glass-card);
+  backdrop-filter: blur(18px);
+  border: 1px solid var(--ttl-hairline);
+  box-shadow: var(--ttl-shadow-card);
+  padding: 26px;
+  align-items: stretch;
+}
+.door-card > button {
+  align-self: flex-start;
+}
+.door .door-endpoint {
+  gap: 11px;
+}
+.door-endpoint > .door-row:first-child {
+  justify-content: space-between;
+}
+.door-endpoint h2 {
+  font-size: 29px;
+}
+.door-profile {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--ttl-muted);
+  font-size: 14px;
+  text-underline-offset: 3px;
+  max-width: 100%;
+}
+.door-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.door-pill,
+.door-topics span,
+.door-fixed {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.door-pill,
+.door-topics span {
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--ttl-chip-bg);
+}
+.door-pill {
+  animation: door-fade 120ms var(--ttl-door-ease);
+}
+.door-topics span {
+  color: var(--ttl-muted);
+  background: none;
+  border-radius: 12px;
+  border: 1px solid var(--ttl-hairline-strong);
+}
+.door .door-topics :is(span, button) {
+  min-height: 42px;
+  padding: 6px 12px;
+  line-height: 1.4;
+  font-weight: 500;
+  border-radius: 12px;
+}
+.door-pill svg,
+.door-fixed svg {
+  flex-shrink: 0;
+}
+.door-trust {
+  color: var(--ttl-violet);
+  background: var(--ttl-violet-soft);
+}
+.door-online {
+  color: var(--ttl-emerald);
+  background: var(--ttl-emerald-soft);
+}
+.door-offline {
+  color: var(--ttl-muted);
+}
+.door-pill i {
+  position: relative;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.door-online i::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--ttl-emerald-dot);
+  animation: door-pulse 2.4s infinite;
+}
+.door-paused,
+.door-capped,
+.door-busy,
+.door-low {
+  background: var(--ttl-amber-soft);
+  color: var(--ttl-amber);
+}
+.door-danger,
+.door-diagram s {
+  color: var(--ttl-coral);
+}
+.door-low {
+  border-radius: 12px;
+  animation: door-fade 200ms var(--ttl-door-ease);
+}
+.door-loading {
+  min-height: 290px;
+  background:
+    linear-gradient(var(--ttl-chip-bg) 0 0) 24px 80px / 60% 22px no-repeat,
+    linear-gradient(var(--ttl-chip-bg) 0 0) 24px 126px / 80% 14px no-repeat;
+}
+.door-compact {
+  padding: 16px;
+  box-shadow: none;
+}
+.door-compact h2 {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.door-compact .door-topics {
+  display: none;
+}
+.door-stage:not(:empty) {
+  min-height: 300px;
+}
+/* Supply enough scroll range to place the first warning below the capsule. */
+.door-stage[data-phase='disclosure'] {
+  min-height: calc(100dvh - 88px);
+}
+.door-budget {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  gap: 12px;
+}
+.door-budget span {
+  padding: 4px;
+}
+.door-notice {
+  min-height: 21px;
+}
+.door-track {
+  flex: 1;
+  height: 4px;
+  background: var(--ttl-chip-bg);
+  min-width: 42px;
+}
+.door-track rect {
+  fill: var(--ttl-muted);
+  transform-origin: left;
+}
+.door-ticks {
+  display: flex;
+  gap: 4px;
+}
+.door-ticks i {
+  width: 5px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--ttl-ink);
+  transition:
+    transform 160ms var(--ttl-door-ease),
+    opacity 160ms var(--ttl-door-ease);
+}
+.door-spent {
+  transform: scaleY(0.4);
+  opacity: 0.2;
+}
+.door-log {
+  max-height: 42vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100px;
+}
+.door-agent,
+.door-visitor {
+  white-space: pre-wrap;
+  max-width: 88%;
+  border-radius: 16px;
+  padding: 12px 18px;
+  align-self: flex-start;
+  background: var(--ttl-host-bubble);
+}
+.door-visitor {
+  align-self: flex-end;
+  background: var(--ttl-surface);
+  border: 1px solid var(--ttl-hairline-strong);
+}
+.door-log small {
+  display: block;
+  font: 12px var(--ttl-font-mono);
+  margin-bottom: 6px;
+}
+.door-ring {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.door-ring span {
+  width: 108px;
+  height: 1px;
+  background: var(--ttl-hairline-strong);
+  position: relative;
+}
+.door-ring i {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ttl-muted);
+  animation: door-ring 1.5s infinite;
+}
+.door-ring i:nth-child(2) {
+  animation-delay: -0.18s;
+  left: 10px;
+}
+.door-ring i:nth-child(3) {
+  animation-delay: -0.36s;
+  left: 20px;
+}
+.door-ended {
+  padding: 28px;
+  text-align: center;
+  border-radius: 20px;
+  color: var(--ttl-coral);
+  background: var(--ttl-coral-soft);
+  position: relative;
+}
+.door-burn {
+  display: grid;
+  align-items: center;
+}
+.door-burn > * {
+  grid-area: 1 / 1;
+}
+.door-burn .door-ended {
+  animation: door-fade 320ms var(--ttl-door-ease);
+}
+.door-empty-frame {
+  background: var(--ttl-glass-card);
+  border: 1px solid var(--ttl-hairline-strong);
+  border-radius: 24px;
+  animation: door-burn 320ms var(--ttl-door-ease) both;
+}
+.door-log .door-citation {
+  font: 13px/1.4 var(--ttl-font-sans);
+  margin: 8px 0 0;
+}
+.door-fact {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--ttl-hairline-strong);
+  border-radius: 16px;
+}
+.door-fact legend {
+  color: var(--ttl-muted);
+  font-size: 14px;
+  padding-inline: 6px;
+}
+.door-fact .door-quiet {
+  margin-left: auto;
+}
+.door-fact button[aria-label] {
+  padding: 0;
+}
+.door .door-composer {
+  gap: 10px;
+}
+.door-composer meter {
+  flex: 1;
+}
+.door-intro {
+  padding: 32px;
+}
+.door-intro p {
+  font-size: 18px;
+}
+.door-grid {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  gap: 22px;
+  align-items: start;
+}
+.door-grid aside {
+  position: sticky;
+  top: 88px;
+}
+.door-grid aside .door-meta {
+  margin: 0 0 8px 12px;
+}
+.door-grid aside strong {
+  animation: door-fade 120ms var(--ttl-door-ease);
+}
+.door label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.door :is(input:not([type]), textarea) {
+  width: 100%;
+  background: var(--ttl-surface);
+  border-radius: 14px;
+  border: 1px solid var(--ttl-muted-light);
+  padding: 10px 12px;
+  font: 400 16px/1.4 var(--ttl-font-sans);
+  color: var(--ttl-ink);
+  resize: vertical;
+}
+.door label.door-option {
+  flex-direction: row;
+  align-items: center;
+  min-height: 42px;
+}
+.door-option input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.door-limit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 14px;
+}
+.door-segment {
+  display: flex;
+  position: relative;
+  background: var(--ttl-chip-bg);
+  padding: 3px;
+  border-radius: 999px;
+}
+.door .door-segment button,
+.door .door-segment button:hover:enabled {
+  width: 48px;
+  padding: 0;
+  white-space: nowrap;
+  position: relative;
+  border: 0;
+  background: none;
+}
+.door-segment i {
+  position: absolute;
+  width: 48px;
+  height: 42px;
+  border-radius: 999px;
+  background: var(--ttl-surface);
+  border: 1px solid var(--ttl-muted-light);
+  box-shadow: var(--ttl-shadow-btn);
+  transition: transform 180ms var(--ttl-door-ease);
+}
+.door-pos-1 {
+  transform: translateX(100%);
+}
+.door-pos-2 {
+  transform: translateX(200%);
+}
+.door-copy,
+.door-diagram {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: var(--ttl-code-bg);
+  padding: 14px;
+  border-radius: 16px;
+  flex-wrap: wrap;
+}
+.door-diagram {
+  display: block;
+}
+.door code {
+  font: 14px/1.5 var(--ttl-font-mono);
+  user-select: all;
+  white-space: pre-wrap;
+}
+.door-copy code {
+  flex: 1 1 220px;
+}
+.door-copy button span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.door-drawer {
+  margin: 0 0 0 auto;
+  width: min(440px, 100%);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  background: var(--ttl-surface);
+  color: var(--ttl-ink);
+  padding: 26px;
+  border: 0;
+  border-radius: 24px 0 0 24px;
+  animation: door-side 220ms var(--ttl-door-ease);
+}
+.door-drawer .door-row {
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+.door-drawer::backdrop {
+  background: var(--ttl-input-border);
+  backdrop-filter: blur(6px);
+}
+.door-enter,
+.door-chat > .door-endpoint,
+.door-composer,
+.door-agent,
+.door-visitor,
+.door-ring,
+.door-ended,
+.door-budget {
+  animation: door-enter 220ms var(--ttl-door-ease);
+}
+@keyframes door-pulse {
+  0% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  45%,
+  100% {
+    opacity: 0;
+    transform: scale(3);
+  }
+}
+@keyframes door-ring {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  20%,
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(80px);
+  }
+}
+@keyframes door-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes door-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes door-burn {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+@keyframes door-side {
+  from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+}
+@keyframes door-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+@media (max-width: 760px) {
+  .door {
+    padding: 12px 16px 42px;
+  }
+  .door main {
+    margin-top: 16px;
+    gap: 16px;
+  }
+  .door-card {
+    padding: 18px;
+  }
+  .door-endpoint h2 {
+    font-size: 24px;
+  }
+  .door-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+  .door-grid aside {
+    order: -1;
+    position: static;
+  }
+  .door-drawer {
+    margin: auto 0 0;
+    height: auto;
+    max-height: 90dvh;
+    padding: 22px;
+    border-radius: 24px 24px 0 0;
+    animation-name: door-sheet;
+  }
+  .door-budget {
+    gap: 6px;
+    font-size: 13px;
+  }
+  .door-ticks {
+    gap: 3px;
+  }
+  .door-ticks i {
+    width: 4px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .door-empty-frame {
+    visibility: hidden;
+  }
+  html:has(.door),
+  .door *,
+  .door *::before,
+  .door *::after,
+  .door *::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

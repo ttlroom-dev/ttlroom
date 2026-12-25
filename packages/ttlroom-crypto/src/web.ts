@@ -1,4 +1,5 @@
 import { isAllZeroBytes, zeroBytes } from './bytes.js';
+import { decodeDoorSignature } from './door.js';
 import { GCM_TAG_BYTE_LENGTH, KEY_BYTE_LENGTH } from './e2ee.js';
 import { PQ_SHARED_SECRET_BYTES, PQ_X25519_PUBLIC_KEY_BYTES } from './pq.js';
 import type { CryptoProvider } from './provider.js';
@@ -184,4 +185,30 @@ export interface MlKem768 {
 
 export function createWebPqProvider(kem: MlKem768) {
   return { ...webCrypto, kem };
+}
+
+export async function verifyDoor(pk: string, preimage: Uint8Array, sig: string): Promise<boolean> {
+  const decoded = decodeDoorSignature(pk, sig);
+  if (!decoded) return false;
+  const subtle = getCrypto().subtle;
+  try {
+    const key = await subtle.importKey('raw', decoded.publicKey, 'Ed25519', false, ['verify']);
+    return await subtle.verify('Ed25519', key, decoded.signature, toArrayBufferView(preimage).bytes);
+  } catch (error) {
+    if (error instanceof Error && error.name === 'DataError') return false;
+    throw error;
+  }
+}
+
+/** RFC 8032 §7.1, test 2. Some engines reject empty messages even when they verify door signatures. */
+export async function supportsWebCryptoEd25519(): Promise<boolean> {
+  try {
+    return await verifyDoor(
+      'PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw',
+      new Uint8Array([0x72]),
+      'kqAJqfDUyrhyDoILX2QlQKKye1QWUD-Ps3YiI-vbadoIWsHkPhWZbkWPNhPQ8R2MOHsurrQwKu6wDSkWErsMAA',
+    );
+  } catch {
+    return false;
+  }
 }

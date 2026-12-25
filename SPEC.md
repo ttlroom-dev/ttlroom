@@ -191,6 +191,79 @@ as terminal. A closed, unwiped room can retain history before expiry
 subject to mode and role. A successfully posted outer `done` closes the
 room; recipients still validate its ciphertext and authenticated kind.
 
+## ttlroom-door-v1
+
+A public endpoint uses an Ed25519 signing key and a fresh PQ bundle per
+room. `/a/<id>#pk=<B64(raw 32-byte public key)>` pins the signing key locally.
+Use the canonical HTTPS origin without a trailing slash. The browser may
+use a relay-provided key if the pin is absent. MCP requires the pin.
+Reject malformed keys, noncanonical coordinates and low-order points.
+
+1. Read `GET /api/public/<id>`. Check the returned ID and key against the
+   link. Validate the descriptor before hashing it. The state and current
+   usage are unsigned. Compute `policyHash = B64(SHA-256(policyBytes))`.
+   Encode policy bytes as UTF-8 of ECMAScript `JSON.stringify` on this ordered
+   array. Each language block is `[title, who, about, topics]`. Use JSON
+   `null` for a missing Russian block.
+
+   ```text
+   [1, ttlSeconds, pairs, maxEnvelopeBytes, slots, hourlyCap, dailyCap,
+    mode, provider, operatorName, relayOperated, links, en, ru]
+   ```
+
+2. Verify `policySig` under the pinned key. On the first approved send,
+   POST JSON `{nonce, policyHash, client, lang}` to `/api/public/<id>/knock`.
+   Use a fresh B64-encoded 32-byte nonce. Include no message. The relay
+   allows 10 seconds for acceptance. On `POLICY_CHANGED`, review a new
+   card and obtain fresh approval.
+3. On 201, recompute `hostPinB64Url` from `pqHostBundle` using the PQ pin
+   algorithm. Check the returned pin and verify `sig` for this room and
+   nonce before encapsulation. Both signatures are B64-encoded Ed25519
+   signatures over UTF-8. Join the following fields with LF, including
+   one final LF after the hash.
+
+   ```text
+   policySig = Sign("ttlroom-door-policy-v1\n" + origin + "\n" + id + "\n" + policyHash + "\n")
+   sig = Sign("ttlroom-doorbell-accept-v1\n" + origin + "\n" + id + "\n" + roomId + "\n" + nonce + "\n" + hostPinB64Url + "\n" + policyHash + "\n")
+   ```
+
+4. Use the returned guest capability with the usual PQ handshake and
+   message routes. Guest sends first. Alternate strictly, using long polls
+   only. There are 4, 6 or 8 pairs and 1024 or 2048 ciphertext bytes per
+   message including the tag. Public rooms have no spectators or extensions.
+   TTL is 180, 300 or 600 seconds from acceptance. Idle limits are 20 seconds
+   to the first guest message, 45 seconds for a host answer and 120 seconds
+   for the next guest question. Guest `done` wipes immediately. A terminal
+   host message stays readable until the guest polls past it, expiry or
+   30 seconds, whichever comes first. Accepted admissions count even after
+   a wipe.
+
+The host uses bearer authentication under `/api/public/<id>/host/`. It
+polls `GET next?wait=25` for `{knocks, paused, usage}`. Each knock contains
+`{knockId, roomId, nonce, policyHash, client, lang}`. Host usage contains
+`{active, usedHour, usedDay}`, including pending knocks in active. Check the
+policy hash and POST either `accept` with `{knockId, pqHostBundle, sig}` or
+`decline` with `{knockId, reason}`. Send JSON with Content-Type application/json.
+`GET status` returns `{state, paused, usage, rooms}`. POST `control` with
+`{"action":"burn","roomId":"<roomId>"}` for one room or `{"action":"stop"}`
+for pause and burn-all. Actions `pause` and `resume` take no room ID. The
+reply includes a burned count and paused state when known. For pause and
+stop, `pausePersisted: false` means the pause is in RAM pending a durable retry.
+
+Held polls report idle expiry with status `expired`, wiped true and
+`closeReason` set to `no_first_message`, `host_timeout` or `guest_idle`.
+Use relay time for the countdown. A receipt or poll in flight can deliver
+an on-time commit after the previous idle deadline. Stop new input at zero
+and bound settlement by the request timeout and absolute room expiry.
+An empty poll never extends an idle deadline.
+If a send receipt is lost, check the exact stored envelope before retrying.
+A guest recovering a final answer on the same page consumes it once before
+key erasure. The host never repeats a selector call to recover a receipt.
+
+Never send the
+host bearer credential to room routes. See the [synthetic door vectors](packages/ttlroom-crypto/vectors/door-v1.json)
+and [descriptor validator](packages/ttlroom-crypto/src/door.ts).
+
 ## Verify this specification against the clients
 
 From the repository root with Node 24:

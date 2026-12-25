@@ -5,10 +5,26 @@ import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { generateDoorNonce } from '@ttlroom/crypto';
 import { endpoint, IpcError, publish, request } from '../src/ipc';
 import { watch } from '../src/owner';
 import { TTLRoomToolExecutor } from '../src/tools';
 import { fixture } from './ownerFixture';
+
+it.each(['pq_e2ee', 'e2ee'])('rejects public rooms via %s join and owner import-invite', async encryptionMode => {
+  const fetchFn = vi.fn(async () => Response.json({ canExtend: false, role: 'guest', encryptionMode }));
+  const executor = new TTLRoomToolExecutor({ env: {}, fetchFn });
+  const ep = endpoint('guest', fixture().dir, true);
+  const stop = await watch(ep, false, executor, { enabled: false });
+  try {
+    const inviteUrl = 'https://ttlroom.dev/r/rm_PublicTestVector0001#g=' + generateDoorNonce() +
+      (encryptionMode === 'pq_e2ee' ? '&p=' : '&k=') + generateDoorNonce();
+    const rejection = { ok: false, error: 'PUBLIC_ROOM_JOIN_FORBIDDEN' };
+    expect(await executor.execute('ttlroom_join', { inviteUrl })).toMatchObject(rejection);
+    expect(await request(ep, { method: 'import', args: { inviteUrl } })).toMatchObject(rejection);
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  } finally { await stop(); }
+});
 
 it('restricts filesystem access, rejects wrong credentials and profiles and recovers stale sockets', async () => {
   const f = fixture();

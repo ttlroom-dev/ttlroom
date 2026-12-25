@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { zeroBytes } from './bytes.js';
+import { decodeDoorSignature, doorPolicyBytes, isValidDoorHostToken, type DoorDescriptor } from './door.js';
 import { GCM_TAG_BYTE_LENGTH } from './e2ee.js';
 import { PQ_ML_KEM_768_EK_BYTES, PQ_X25519_PUBLIC_KEY_BYTES } from './pq.js';
 import type { CryptoProvider } from './provider.js';
@@ -113,3 +114,46 @@ export const nodeCrypto = {
   decapsulate: crypto.decapsulate,
   diffieHellman: crypto.diffieHellman,
 } satisfies CryptoProvider<Buffer<ArrayBuffer>> & Record<string, unknown>;
+
+const ed25519SpkiPrefix = Buffer.from('302a300506032b6570032100', 'hex');
+
+export function extractRawEd25519PublicKey(publicKey: crypto.KeyObject): Buffer {
+  const spki = publicKey.export({ type: 'spki', format: 'der' });
+  if (spki.length !== ed25519SpkiPrefix.length + 32 ||
+      !spki.subarray(0, ed25519SpkiPrefix.length).equals(ed25519SpkiPrefix)) {
+    throw new Error('Unexpected Ed25519 SPKI DER structure');
+  }
+  return Buffer.from(spki.subarray(ed25519SpkiPrefix.length));
+}
+
+export function generateDoorKeyPair(): { privateKeyPem: string; pk: string } {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  return {
+    privateKeyPem: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+    pk: extractRawEd25519PublicKey(publicKey).toString('base64url'),
+  };
+}
+
+export function signDoor(privateKeyPem: string, preimage: Uint8Array): string {
+  const privateKey = crypto.createPrivateKey(privateKeyPem);
+  if (privateKey.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 private key');
+  return crypto.sign(null, preimage, privateKey).toString('base64url');
+}
+
+export function verifyDoor(pk: string, preimage: Uint8Array, sig: string): boolean {
+  const decoded = decodeDoorSignature(pk, sig);
+  if (!decoded) return false;
+  const publicKey = crypto.createPublicKey({
+    key: Buffer.concat([ed25519SpkiPrefix, decoded.publicKey]), format: 'der', type: 'spki',
+  });
+  return crypto.verify(null, preimage, publicKey, decoded.signature);
+}
+
+export function doorPolicyHashSync(descriptor: DoorDescriptor): string {
+  return nodeCrypto.sha256(doorPolicyBytes(descriptor)).toString('base64url');
+}
+
+export function doorHostTokenSha256Hex(token: string): string {
+  if (!isValidDoorHostToken(token)) throw new Error('Invalid door host token');
+  return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
+}

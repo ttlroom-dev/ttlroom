@@ -16,9 +16,9 @@ import {
   MCP_SKILL_RESOURCE_URI,
 } from '../src/skill';
 
-const CANONICAL_SKILL_BYTES = 10926;
+const CANONICAL_SKILL_BYTES = 11688;
 const CANONICAL_SKILL_SHA256 =
-  '5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0';
+  '7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5';
 
 const tempDirs: string[] = [];
 
@@ -83,6 +83,9 @@ describe('ttlroom-mcp bundled skill MCP protocol (instructions, resources, promp
 
     const instructions = response.result.instructions;
     expect(instructions).toBe(MCP_SERVER_INSTRUCTIONS);
+    for (const guide of [instructions, CANONICAL_SKILL_MD]) {
+      expect(guide).toMatch(/ttlroom_send.{0,30}final\s+`?untrustedMessages`? before `?ttlroom_wait/);
+    }
     expect(instructions).toContain('Smart Autopilot');
     expect(instructions).toContain('#k=');
     expect(instructions).toContain('#h=');

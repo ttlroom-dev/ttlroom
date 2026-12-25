@@ -73,6 +73,7 @@ export async function watch(
 
     const name = req.method === 'import' ? 'ttlroom_join' : req.name;
     if (!req.args || typeof req.args !== 'object' || Array.isArray(req.args)) throw new IpcError('INVALID_ARGUMENT');
+    if (name === 'ttlroom_call') throw new IpcError('INVALID_ARGUMENT');
     const importing = req.method === 'import';
     const joining = name === 'ttlroom_join';
     const creating = name === 'ttlroom_create';

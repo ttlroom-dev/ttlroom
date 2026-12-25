@@ -1,6 +1,6 @@
 {
   "name": "ttlroom-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
   "homepage": "https://ttlroom.dev",
   "repository": {
@@ -22,6 +22,8 @@
   },
   "files": [
     "dist/cli.mjs",
+    "examples/endpoint.example.json",
+    "examples/responder.mjs",
     "SKILL.md",
     "README.md",
     "LICENSE"
