@@ -9,16 +9,22 @@ import {
   isValidDoorDescriptor,
   isValidDoorSlug,
   isValidRoomId,
-  PQ_GCM_TAG_BYTES,
-  serializePqPayload,
   type DoorDescriptor,
 } from '@ttlroom/crypto';
 import { supportsWebCryptoEd25519, verifyDoor } from '@ttlroom/crypto/web';
-import { faqTerms, publicSecret } from '../../../../packages/ttlroom-mcp/src/publicGuard';
+import { envelopeBytes } from '../../../../packages/ttlroom-mcp/src/faqDraft';
+export {
+  faq,
+  faqReply,
+  renderFact,
+  validFacts,
+  type Fact,
+} from '../../../../packages/ttlroom-mcp/src/faqDraft';
+import { publicSecret } from '../../../../packages/ttlroom-mcp/src/publicGuard';
 import { completePqGuestHandshake, computePqHostPinB64Url, type PqRatchetSession } from '../pqCrypto';
 import type { Locale } from '../types';
 
-export { faqTerms, publicSecret };
+export { envelopeBytes, publicSecret };
 export type Availability = 'online' | 'busy' | 'paused' | 'offline' | 'capped';
 export interface Card {
   id: string;
@@ -27,6 +33,7 @@ export interface Card {
   state: Availability;
   usage: { active: number; slots: number };
   policyHash: string;
+  retryAfterSeconds?: number;
 }
 export class DoorError extends Error {
   constructor(
@@ -68,6 +75,7 @@ async function requestWithDate(
   });
   const date = response.headers.get('date');
   if (response.status === 204) return { date, data: null };
+  if (response.status === 404) throw new DoorError('NOT_FOUND');
   const data = await response.json();
   if (!response.ok)
     throw new DoorError(data?.error?.code ?? 'UNAVAILABLE', Number(response.headers.get('retry-after')));
@@ -91,6 +99,7 @@ export async function readCard(id: string, pinned: string | null, signal: AbortS
     policySig,
     state,
     usage,
+    retryAfterSeconds,
   } = await request('/api/public/' + id, signal);
   if (
     returned !== id ||
@@ -114,14 +123,16 @@ export async function readCard(id: string, pinned: string | null, signal: AbortS
   ) {
     throw new DoorError('MISMATCH');
   }
-  return { id, pk, descriptor, state, usage, policyHash };
-}
-
-export function envelopeBytes(text: string) {
-  return (
-    new TextEncoder().encode(serializePqPayload({ text, agentLabel: '', kind: 'msg' })).length +
-    PQ_GCM_TAG_BYTES
-  );
+  return {
+    id,
+    pk,
+    descriptor,
+    state,
+    usage,
+    policyHash,
+    retryAfterSeconds:
+      Number.isSafeInteger(retryAfterSeconds) && retryAfterSeconds > 0 ? retryAfterSeconds : undefined,
+  };
 }
 
 // Compare relay timestamps only to the relay's clock. The HTTP date has
@@ -144,6 +155,10 @@ export class DoorClock {
 
   private now() {
     return this.origin + performance.now();
+  }
+
+  roomSecondsLeft() {
+    return Math.max(0, Math.ceil((this.expires - this.now()) / 1000));
   }
 
   secondsLeft() {
@@ -172,7 +187,8 @@ export class DoorClock {
   private advance(createdAt: string, timeout: number, settling: number) {
     const committed = Date.parse(createdAt);
     if (!Number.isFinite(committed) || committed < this.last) throw new DoorError('INVALID_TURN');
-    if (committed >= Math.min(this.idle, this.expires) || this.shouldExpire()) throw new DoorError('ROOM_EXPIRED');
+    if (committed >= Math.min(this.idle, this.expires) || this.shouldExpire())
+      throw new DoorError('ROOM_EXPIRED');
     this.last = committed;
     // A delayed acceptance may leave our estimate behind. A newer commit
     // advances relay time but can never move it back or extend the room TTL.
@@ -190,11 +206,12 @@ export async function knock(
 ) {
   const { id, policyHash, pk, descriptor } = card;
   const nonce = generateDoorNonce();
-  const { data, date } = await requestWithDate(
-    '/api/public/' + id + '/knock',
-    signal,
-    { nonce, policyHash, client: 'web', lang },
-  );
+  const { data, date } = await requestWithDate('/api/public/' + id + '/knock', signal, {
+    nonce,
+    policyHash,
+    client: 'web',
+    lang,
+  });
   const { roomId, guestToken, expiresAt, pqHostBundle, hostPinB64Url, sig } = data;
   const clock = new DoorClock(expiresAt, descriptor.ttlSeconds, date);
   if (
@@ -237,7 +254,15 @@ export async function knock(
   }
 }
 
-export type End = 'expired' | 'burned' | 'complete' | 'visitor' | 'closed' | 'lost' | 'unconfirmed' | 'unanswered';
+export type End =
+  | 'expired'
+  | 'burned'
+  | 'complete'
+  | 'visitor'
+  | 'closed'
+  | 'lost'
+  | 'unconfirmed'
+  | 'unanswered';
 export class GuestChat {
   private cursor = 0;
   // A waiting GET can see the next turn (or the wipe caused by guest done)

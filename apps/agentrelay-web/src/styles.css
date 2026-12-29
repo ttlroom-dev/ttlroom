@@ -3668,3 +3668,11 @@ pre:focus-visible,
 @media (width <= 720px) {
   .ttl-footer .feedback-open-btn { min-height: 40px; }
 }
+
+.room-summary {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  margin-block: 12px;
+}
+#mcp-client-tabpanel, #contacts { overflow-wrap: anywhere; }
+#contacts { scroll-margin-block-start: 96px; }

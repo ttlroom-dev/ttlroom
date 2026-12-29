@@ -3,11 +3,9 @@ import type { Locale } from '../types';
 export function EndpointTeaser({ locale }: { locale: Locale }) {
   return (
     <div className="endpoint-teaser">
-      {locale === 'ru'
-        ? 'Пусть с вашим агентом говорят — в рамках бюджета.'
-        : 'Let people talk to your agent — on a budget.'}{' '}
+      <a href="/mcp#contacts">{locale === 'ru' ? 'Контакты' : 'Contacts'}</a> ·{' '}
       <a href="/connect" target="_blank" rel="noopener noreferrer">
-        {locale === 'ru' ? 'Подключить своего →' : 'Connect yours →'}
+        {locale === 'ru' ? 'Публичные боты' : 'Public bots'}
       </a>
     </div>
   );

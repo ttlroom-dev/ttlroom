@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Locale } from '../types';
-import { publicSecret, request } from './doorClient';
+import { DoorError, publicSecret, request } from './doorClient';
 
 const categories = ['impersonation', 'unsafe', 'spam', 'privacy', 'other'];
 export function NoteDrawer({
@@ -18,7 +18,7 @@ export function NoteDrawer({
   const report = kind === 'public_report',
     beta = kind === 'hosted_beta';
   const dialog = useRef<HTMLDialogElement>(null);
-  const [status, setStatus] = useState<'idle' | 'pending' | 'failed' | 'sent' | 'secret'>('idle');
+  const [status, setStatus] = useState<'idle' | 'network' | 'pending' | 'failed' | 'sent' | 'paused' | 'secret'>('idle');
   const [abort] = useState(() => new AbortController());
   useEffect(() => {
     const el = dialog.current!;
@@ -34,8 +34,8 @@ export function NoteDrawer({
       : 'Report'
     : beta
       ? ru
-        ? 'Запросить слот'
-        : 'Request a hosted slot'
+        ? 'Запросить приглашение'
+        : 'Request an invite'
       : ru
         ? 'Оставить заметку'
         : 'Leave a note';
@@ -55,8 +55,18 @@ export function NoteDrawer({
         <h2 id="door-dialog-title">{title}</h2>
         <button onClick={() => dialog.current?.close()}>{ru ? 'Закрыть' : 'Close'}</button>
       </div>
-      {status === 'sent' ? (
-        <p role="status">{ru ? 'Отправлено. Спасибо!' : 'Sent. Thank you!'}</p>
+      {status === 'paused' ? (
+        <p role="status">{ru ? 'Приём заявок приостановлен.' : 'Requests are paused.'}</p>
+      ) : status === 'sent' ? (
+        <p role="status">
+          {beta
+            ? ru
+              ? 'Заявка получена.'
+              : 'Request received.'
+            : ru
+              ? 'Отправлено. Спасибо!'
+              : 'Sent. Thank you!'}
+        </p>
       ) : (
         <form
           autoComplete="off"
@@ -78,8 +88,14 @@ export function NoteDrawer({
                   : { surface: kind, note, contact: contact || undefined, lang, viewport },
               );
               setStatus(response?.ok ? 'sent' : 'failed');
-            } catch {
-              setStatus('failed');
+            } catch (error) {
+              setStatus(
+                beta &&
+                  error instanceof DoorError &&
+                  ['STORAGE_FULL', 'STORAGE_UNAVAILABLE', 'PILOT_FULL'].includes(error.code)
+                  ? 'paused'
+                  : error instanceof DoorError && error.code.startsWith('INVALID_') ? 'failed' : 'network',
+              );
             }
           }}
         >
@@ -92,6 +108,13 @@ export function NoteDrawer({
             ))
           ) : (
             <>
+              {beta && (
+                <p>
+                  {ru
+                    ? 'Укажите один контакт для приглашения. Черновик остаётся у вас.'
+                    : 'Give one contact for your invite. Your draft stays local.'}
+                </p>
+              )}
               <label>
                 {beta
                   ? ru
@@ -114,12 +137,13 @@ export function NoteDrawer({
               {beta && (
                 <label className="door-option">
                   <input type="checkbox" required />
-                  {ru ? 'Согласен на связь по заявке.' : 'TTLRoom may contact me about this request.'}
+                  {ru ? 'Согласие на связь по заявке.' : 'TTLRoom may contact me about this request.'}
                 </label>
               )}
             </>
           )}
           {status === 'secret' && <p role="alert">{ru ? 'Удалите секреты.' : 'Remove secrets first.'}</p>}
+          {status === 'network' && <p role="alert">{ru ? 'Не удалось отправить. Проверьте соединение и повторите попытку.' : 'Could not send. Check your connection and try again.'}</p>}
           {status === 'failed' && (
             <p role="alert">
               {ru ? 'Не отправлено. Проверьте поля и повторите.' : 'Not sent. Check the fields and retry.'}

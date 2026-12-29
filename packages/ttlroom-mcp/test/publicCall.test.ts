@@ -35,21 +35,28 @@ function fixture(fault = '') {
   let ratchet: PqEstablishedRatchetState;
   const posts: string[] = [];
   const received: string[] = [];
+  let live = descriptor, liveHash = policyHash, liveSig = policySig;
+  function changeProvider() {
+    live = { ...descriptor, mode: 'api', provider: 'Ollama' };
+    liveHash = doorPolicyHashSync(live);
+    liveSig = signDoor(privateKeyPem, doorPolicyPreimage({ origin, id, policyHash: liveHash }));
+  }
   const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     expect(init?.redirect).toBe('error');
     const body = JSON.parse(String(init?.body ?? '{}'));
     const status = { status: 'open', wiped: false, roomId, role: 'guest', remainingTurns: 15, remainingSeconds: 280 };
     if (path.endsWith('/' + id)) return Response.json({
-      id, descriptor, pk, policySig: fault === 'policy' ? '' : policySig, state: 'online',
+      id, descriptor: live, pk, policySig: fault === 'policy' ? '' : liveSig, state: 'online',
     });
     if (path.endsWith('/knock')) {
       expect(Object.keys(body).sort()).toEqual(['client', 'lang', 'nonce', 'policyHash']);
-      expect(body.policyHash).toBe(policyHash);
+      if (body.policyHash !== liveHash) return Response.json({ error: { code: 'POLICY_CHANGED' } }, { status: 409 });
+      expect(body.policyHash).toBe(liveHash);
       if (fault === 'timeout') throw new Error('timeout');
       const sig = signDoor(privateKeyPem, doorAcceptPreimage({
         origin, id, roomId, clientNonceB64Url: fault === 'nonce' ? generateDoorNonce() : body.nonce,
-        policyHash: fault === 'hash' ? generateDoorNonce() : policyHash, hostPinB64Url: material.hostPinB64Url,
+        policyHash: fault === 'hash' ? generateDoorNonce() : liveHash, hostPinB64Url: material.hostPinB64Url,
       }));
       if (fault === 'slow') now += 9000;
       const expiresAt = new Date(now + (fault === 'expired' ? 0 : 300_000)).toISOString();
@@ -98,10 +105,30 @@ function fixture(fault = '') {
   stores.push(executor);
   const call = (args: Record<string, unknown> = {}) => executor.execute('ttlroom_call', { endpointUrl, ...args });
   const start = (callToken: unknown, message = 'hours') => call({ callToken, message });
-  return { call, start, executor, fetchFn, posts, received, advance: (ms: number) => { now += ms; } };
+  return { call, start, changeProvider, executor, fetchFn, posts, received, advance: (ms: number) => { now += ms; } };
 }
 
 describe('pinned public calls', () => {
+  it.each([{}, { lang: 'en' }, { lang: 'ru' }])('previews %j on an English-only endpoint and knocks in English', async args => {
+    const { call, start, fetchFn } = fixture();
+    const preview = await call(args);
+    expect(preview).toMatchObject({
+      requestedLang: args.lang ?? 'en', effectiveLang: 'en', supportedLanguages: ['en'],
+    });
+    if (args.lang === 'ru') expect(preview.nextAction).toContain('English');
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(await start(preview.callToken)).toMatchObject({ ok: true });
+    expect(JSON.parse(String(fetchFn.mock.calls[1]![1]!.body))).toMatchObject({ client: 'mcp', lang: 'en' });
+  });
+
+  it('rejects unknown preview keys and invalid languages before network access', async () => {
+    const { call, fetchFn } = fixture();
+    for (const args of [{ extra: 1 }, { lang: 'ru', extra: 1 }, { lang: 'RU' }, { lang: null }, { lang: 1 }, { lang: undefined }]) {
+      expect(await call(args)).toMatchObject({ ok: false, error: 'INVALID_ARGUMENT' });
+    }
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it('allows public key fragments and blocks room and host secrets', () => {
     expect(publicSecret(endpointUrl)).toBe(false);
     for (const key of ['g', 'k', 'h', 'p']) expect(publicSecret('#' + key + '=' + generateDoorNonce())).toBe(true);
@@ -125,7 +152,7 @@ describe('pinned public calls', () => {
     const executeTool = vi.fn();
     const server = new TTLRoomMcpServer({ fetchFn, executeTool, env: {} });
     expect(TTLROOM_TOOL_DEFINITIONS[6]).toMatchObject({ name: 'ttlroom_call',
-      annotations: { openWorldHint: true, readOnlyHint: false }, inputSchema: { additionalProperties: false } });
+      annotations: { openWorldHint: true, readOnlyHint: false }, inputSchema: { additionalProperties: false, properties: { lang: { enum: ['en', 'ru'] } } } });
     async function rpc(name: string, args: object) {
       const res = await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
       return JSON.parse((res as any).result.content[0].text);
@@ -275,4 +302,19 @@ it('distinguishes an idle expiration from an operator wipe', async () => {
   expect(await executor.execute('ttlroom_wait', { roomId })).toMatchObject({
     terminal: true, reason: 'ROOM_EXPIRED', closeReason: 'host_timeout', keyZeroed: true,
   });
+});
+
+it('consumes consent on POLICY_CHANGED before any visitor plaintext is sent', async () => {
+  const f = fixture();
+  const preview = await f.call();
+  f.advance(2000);
+  f.changeProvider();
+  expect(await f.start(preview.callToken)).toMatchObject({ error: 'POLICY_CHANGED' });
+  expect(await f.start(preview.callToken)).toMatchObject({ error: 'INVALID_CALL_TOKEN' });
+  expect(f.posts).toEqual([]);
+  const fresh = await f.call();
+  expect(fresh.card).toMatchObject({ mode: 'api', provider: 'Ollama' });
+  expect(f.received).toEqual([]);
+  expect(await f.start(fresh.callToken)).toMatchObject({ ok: true });
+  expect(f.received).toEqual(['hours']);
 });

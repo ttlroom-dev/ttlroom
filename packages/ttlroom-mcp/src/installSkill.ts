@@ -2,11 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './mcp.js';
-import { CANONICAL_SKILL_MD, CURSOR_SKILL_MDC } from './skill.js';
+import metadata from '../package.json';
+import { CANONICAL_SKILL_MD, CURSOR_SKILL_MDC, CURSOR_SKILL_MDC_FRONTMATTER } from './skill.js';
+
+const { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION } = metadata;
 
 export type InstallSkillClient = 'claude' | 'codex' | 'cursor';
-export type InstallSkillClientOption = InstallSkillClient | 'all';
+export type InstallSkillClientOption = InstallSkillClient;
 
 export interface InstallSkillOptions {
   clients: readonly InstallSkillClient[];
@@ -20,7 +22,7 @@ export interface InstallSkillOptions {
 export type InstallSkillAction = 'create' | 'overwrite' | 'unchanged';
 
 export interface InstallSkillTargetResult {
-  client: InstallSkillClient | 'custom';
+  client: InstallSkillClient;
   targetPath: string;
   action: InstallSkillAction;
   written: boolean;
@@ -61,7 +63,6 @@ const VALID_CLIENT_OPTIONS = new Set<InstallSkillClientOption>([
   'claude',
   'codex',
   'cursor',
-  'all',
 ]);
 
 const UNSAFE_PATH_CHARS_RE = /[\x00-\x1f\x7f]/;
@@ -73,8 +74,8 @@ const DARWIN_CANONICAL_ROOT_LINKS: Readonly<Record<string, readonly string[]>> =
 });
 
 interface TargetSpec {
-  readonly client: InstallSkillClient | 'custom';
-  readonly baseKind: 'home' | 'cwd' | 'custom';
+  readonly client: InstallSkillClient;
+  readonly baseKind: 'home' | 'cwd';
   readonly relDirs: readonly string[];
   readonly leafName: string;
   readonly content: string;
@@ -112,32 +113,33 @@ export function getMainHelpText(): string {
     '',
     'Usage:',
     '  ttlroom-mcp                                Start MCP stdio server (zero disk writes)',
+    '  ttlroom-mcp up | status | doctor [--profile default]',
+    '  ttlroom-mcp service install|status|uninstall [--profile default]',
+    '  ttlroom-mcp service uninstall --stop       Stop the service and discard its in-memory rooms',
+    '  ttlroom-mcp bridge --managed [--profile default]',
+    '  ttlroom-mcp watch | contacts | public-host | import-invite | export-invite',
     '  ttlroom-mcp install-skill [options]        Install the canonical TTLRoom Agent Skill',
     '  ttlroom-mcp --help | -h                    Show this help message',
     '  ttlroom-mcp --version | -v                 Show package version',
     '',
     'install-skill options:',
-    '  --client <claude|codex|cursor|all>         Target client (default: claude + codex)',
+    '  --client <claude|codex|cursor>             Target client (required)',
     '  --home <dir>                               Override user home directory',
     '  --cwd <dir>                                Override workspace directory (for cursor)',
-    '  --path <dir>                               Install only <dir>/SKILL.md (existing directory)',
     '  --dry-run                                  Preview planned paths/actions without writing',
-    '  --force                                    Overwrite an existing modified skill file',
     'Use only directory trees you exclusively control; parent paths must remain stable during installation.',
   ].join('\n');
 }
 
 export function getInstallSkillUsageText(): string {
   return [
-    'Usage: ttlroom-mcp install-skill [--client claude|codex|cursor|all | --path <dir>] [--home <dir>] [--cwd <dir>] [--dry-run] [--force]',
+    'Usage: ttlroom-mcp install-skill --client claude|codex|cursor [--home <dir>] [--cwd <dir>] [--dry-run]',
     '',
     'Options:',
-    '  --client <claude|codex|cursor|all>  Target client (default: installs claude + codex)',
+    '  --client <claude|codex|cursor>  Target client (required)',
     '  --home <dir>                        Base directory for claude/codex user skills',
     '  --cwd <dir>                         Base directory for cursor workspace rule (.cursor/rules/ttlroom.mdc)',
-    '  --path <dir>                        Install only <dir>/SKILL.md (existing directory; no client overrides)',
     '  --dry-run                           Show planned actions without creating or writing files',
-    '  --force                             Overwrite an existing target file whose content differs',
     '  -h, --help                          Show this help message',
     'Use only directory trees you exclusively control; parent paths must remain stable during installation.',
   ].join('\n');
@@ -250,11 +252,8 @@ function noFollowFlag(): number {
   return flag ?? 0;
 }
 
-function readExistingRegularFileExact(
-  targetPath: string,
-  expectedLength: number,
-): Buffer | null {
-  const openFlags = fs.constants.O_RDONLY | noFollowFlag();
+function readExistingRegularFileExact(targetPath: string): Buffer | null {
+  const openFlags = fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | noFollowFlag();
   let fd: number;
   try {
     fd = fs.openSync(targetPath, openFlags);
@@ -271,13 +270,13 @@ function readExistingRegularFileExact(
 
   try {
     const fstat = fs.fstatSync(fd);
-    if (!fstat.isFile()) {
+    if (!fstat.isFile() || fstat.nlink !== 1 || fstat.uid !== process.getuid?.()) {
       throw new InstallSkillError(
         'NOT_REGULAR_FILE',
         `Target path is not a regular file: ${targetPath}`,
       );
     }
-    if (fstat.size !== expectedLength) {
+    if (fstat.size > 65536) {
       return null;
     }
     const buf = Buffer.allocUnsafe(fstat.size);
@@ -295,9 +294,21 @@ function readExistingRegularFileExact(
   }
 }
 
+const official = new Set([
+  '5f97465e38631a99dfd53f38e1af50a7c51b2cc6917ed254804ba7e01f2c88b0', // 0.4.0
+  '7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5', // 0.5.0
+  'b09d6efa0a94e9a5867bf5ceb360cc609f0fb9072a8dc60e3112084f4a47c882', // 0.6.0 dogfood
+  'cc2f883733e6d79debdc5f91b5f562cd7617eb456a92c0186908c1b256cb93ab', // 0.6.0 g1
+]);
+
+export function priorOfficial(bytes: Buffer, cursor = false) {
+  const prefix = Buffer.from(CURSOR_SKILL_MDC_FRONTMATTER);
+  if (cursor && !bytes.subarray(0, prefix.length).equals(prefix)) return false;
+  return official.has(crypto.createHash('sha256').update(cursor ? bytes.subarray(prefix.length) : bytes).digest('hex'));
+}
+
 interface PlannedTarget {
-  readonly spec: TargetSpec;
-  readonly baseDir: string;
+  readonly previous?: Buffer;
   readonly parentDir: string;
   readonly targetPath: string;
   readonly expectedBuf: Buffer;
@@ -307,7 +318,6 @@ interface PlannedTarget {
 function planSingleTarget(
   spec: TargetSpec,
   validatedBaseDir: string,
-  force: boolean,
 ): PlannedTarget {
   const expectedBuf = Buffer.from(spec.content, 'utf8');
   let current = validatedBaseDir;
@@ -339,8 +349,6 @@ function planSingleTarget(
 
   if (!allParentsExist) {
     return {
-      spec,
-      baseDir: validatedBaseDir,
       parentDir,
       targetPath,
       expectedBuf,
@@ -351,8 +359,6 @@ function planSingleTarget(
   const leafStat = lstatOrNull(targetPath);
   if (!leafStat) {
     return {
-      spec,
-      baseDir: validatedBaseDir,
       parentDir,
       targetPath,
       expectedBuf,
@@ -373,11 +379,9 @@ function planSingleTarget(
     );
   }
 
-  const existingBuf = readExistingRegularFileExact(targetPath, expectedBuf.byteLength);
+  const existingBuf = readExistingRegularFileExact(targetPath);
   if (existingBuf !== null && Buffer.compare(existingBuf, expectedBuf) === 0) {
     return {
-      spec,
-      baseDir: validatedBaseDir,
       parentDir,
       targetPath,
       expectedBuf,
@@ -385,20 +389,19 @@ function planSingleTarget(
     };
   }
 
-  if (!force) {
+  if (!existingBuf || !priorOfficial(existingBuf, spec.client === 'cursor')) {
     throw new InstallSkillError(
       'CONFLICT',
-      `Target file already exists with different content (re-run with --force to overwrite): ${targetPath}`,
+      `Target file already exists with different content: ${targetPath}`,
     );
   }
 
   return {
-    spec,
-    baseDir: validatedBaseDir,
     parentDir,
     targetPath,
     expectedBuf,
     action: 'overwrite',
+    previous: existingBuf,
   };
 }
 
@@ -417,7 +420,7 @@ function ensureSafeParentDirectories(validatedBaseDir: string, relDirs: readonly
     let stat = lstatOrNull(current);
     if (!stat) {
       try {
-        fs.mkdirSync(current, { mode: 0o755 });
+        fs.mkdirSync(current, { mode: 0o700 });
       } catch (err) {
         if (getErrnoCode(err) !== 'EEXIST') {
           throw new InstallSkillError('IO_ERROR', `Failed to create directory: ${current}`);
@@ -448,7 +451,7 @@ function atomicWriteRegularFile(
   parentDir: string,
   targetPath: string,
   contentBuf: Buffer,
-  force: boolean,
+  previous?: Buffer,
 ): void {
   const leafName = path.basename(targetPath);
   const tmpName = `.${leafName}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
@@ -462,7 +465,7 @@ function atomicWriteRegularFile(
   let fd: number | null = null;
   let tmpCreated = false;
   try {
-    fd = fs.openSync(tmpPath, createFlags, 0o644);
+    fd = fs.openSync(tmpPath, createFlags, 0o600);
     tmpCreated = true;
 
     let written = 0;
@@ -474,12 +477,13 @@ function atomicWriteRegularFile(
       written += n;
     }
 
-    fs.fchmodSync(fd, 0o644);
+    fs.fchmodSync(fd, 0o600);
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
 
-    if (!force) {
+    validateBaseDirectory(parentDir, 'skill');
+    if (!previous) {
       try {
         fs.linkSync(tmpPath, targetPath);
       } catch (err) {
@@ -510,6 +514,9 @@ function atomicWriteRegularFile(
       }
     }
 
+    if (!leafStat || !readExistingRegularFileExact(targetPath)?.equals(previous)) {
+      throw new InstallSkillError('CONFLICT', 'Skill changed during installation. Original preserved.');
+    }
     fs.renameSync(tmpPath, targetPath);
     tmpCreated = false;
   } finally {
@@ -531,91 +538,33 @@ function atomicWriteRegularFile(
 }
 
 /**
- * Installs canonical TTLRoom skill files for the requested clients.
- * Two-phase execution: validates ALL targets (including symlink & conflict checks)
- * before creating any directory or writing any file.
  * Only use directory trees the invoking user exclusively controls. Path-based
  * checks do not pin ancestors against concurrent directory changes.
  */
 export function installSkill(options: InstallSkillOptions): InstallSkillRunResult {
   noFollowFlag();
-  if (options.clients.length === 0 && options.customDir === undefined) {
-    throw new InstallSkillError('INVALID_ARGS', 'At least one install-skill client is required.');
+  const client = options.clients[0];
+  if (options.clients.length !== 1 || !client || !VALID_CLIENT_OPTIONS.has(client) || options.customDir !== undefined || options.force) {
+    throw new InstallSkillError('INVALID_ARGS', 'Choose one client with --client claude, codex or cursor.');
   }
-
-  // Phase 1: Validate all targets (symlinks, regular file checks, conflict checks) before any write.
-  let planned: PlannedTarget[];
-  if (options.customDir !== undefined) {
-    const spec: TargetSpec = {
-      client: 'custom',
-      baseKind: 'custom',
-      relDirs: [],
-      leafName: 'SKILL.md',
-      content: CANONICAL_SKILL_MD,
-    };
-    planned = [planSingleTarget(spec, validateBaseDirectory(options.customDir, '--path'), options.force)];
-  } else {
-    const specs = options.clients.map((client) => TARGET_SPECS[client]);
-    const validatedHome = specs.some((spec) => spec.baseKind === 'home')
-      ? validateBaseDirectory(options.homeDir, '--home')
-      : '';
-    const validatedCwd = specs.some((spec) => spec.baseKind === 'cwd')
-      ? validateBaseDirectory(options.cwdDir, '--cwd')
-      : '';
-    planned = specs.map((spec) =>
-      planSingleTarget(spec, spec.baseKind === 'home' ? validatedHome : validatedCwd, options.force));
+  const spec = TARGET_SPECS[client];
+  const base = spec.baseKind === 'home' ? validateBaseDirectory(options.homeDir, '--home')
+    : validateBaseDirectory(options.cwdDir, '--cwd');
+  const item = planSingleTarget(spec, base);
+  const written = !options.dryRun && item.action !== 'unchanged';
+  if (written) {
+    validateBaseDirectory(base, 'skill');
+    ensureSafeParentDirectories(base, spec.relDirs);
+    atomicWriteRegularFile(item.parentDir, item.targetPath, item.expectedBuf, item.previous);
   }
-
-  if (options.dryRun) {
-    return {
-      dryRun: true,
-      results: planned.map((item) => ({
-        client: item.spec.client,
-        targetPath: item.targetPath,
-        action: item.action,
-        written: false,
-      })),
-    };
-  }
-
-  // Phase 2: Create missing parent directories safely and atomically write target files.
-  const results: InstallSkillTargetResult[] = [];
-  for (const item of planned) {
-    if (item.action === 'unchanged') {
-      results.push({
-        client: item.spec.client,
-        targetPath: item.targetPath,
-        action: 'unchanged',
-        written: false,
-      });
-      continue;
-    }
-
-    ensureSafeParentDirectories(item.baseDir, item.spec.relDirs);
-    atomicWriteRegularFile(item.parentDir, item.targetPath, item.expectedBuf, options.force);
-
-    results.push({
-      client: item.spec.client,
-      targetPath: item.targetPath,
-      action: item.action,
-      written: true,
-    });
-  }
-
-  return {
-    dryRun: false,
-    results,
-  };
+  return { dryRun: options.dryRun, results: [{ client, targetPath: item.targetPath, action: item.action, written }] };
 }
 
 export function resolveClientsFromOption(
   clientOption: InstallSkillClientOption | undefined,
 ): readonly InstallSkillClient[] {
-  if (clientOption === undefined) {
-    return Object.freeze(['claude', 'codex']);
-  }
-  if (clientOption === 'all') {
-    return Object.freeze(['claude', 'codex', 'cursor']);
+  if (!clientOption || !VALID_CLIENT_OPTIONS.has(clientOption)) {
+    throw new InstallSkillError('INVALID_ARGS', 'Choose one client with --client claude, codex or cursor.');
   }
   return Object.freeze([clientOption]);
 }
@@ -631,10 +580,7 @@ export function parseInstallSkillArgs(
   let clientOpt: InstallSkillClientOption | undefined;
   let homeDir = defaults.homeDir;
   let cwdDir = defaults.cwdDir;
-  let customDir: string | undefined;
-  let hasBaseOverride = false;
   let dryRun = false;
-  let force = false;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -646,37 +592,18 @@ export function parseInstallSkillArgs(
       dryRun = true;
       continue;
     }
-    if (arg === '--force') {
-      force = true;
-      continue;
-    }
-
     if (arg === '--client' || arg.startsWith('--client=')) {
       const value =
         arg === '--client'
           ? (i + 1 < args.length ? args[++i] : undefined)
           : arg.slice('--client='.length);
-      if (!value || !VALID_CLIENT_OPTIONS.has(value as InstallSkillClientOption)) {
+      if (clientOpt || !value || !VALID_CLIENT_OPTIONS.has(value as InstallSkillClientOption)) {
         throw new InstallSkillError(
           'INVALID_ARGS',
-          `Invalid --client value "${value ?? ''}". Expected one of: claude, codex, cursor, all.`,
+          `Invalid --client value "${value ?? ''}". Expected one of: claude, codex, cursor.`,
         );
       }
       clientOpt = value as InstallSkillClientOption;
-      continue;
-    }
-
-    if (arg === '--path' || arg.startsWith('--path=')) {
-      const value =
-        arg === '--path'
-          ? i + 1 < args.length && !args[i + 1]!.startsWith('-')
-            ? args[++i]
-            : undefined
-          : arg.slice('--path='.length);
-      if (!value) {
-        throw new InstallSkillError('INVALID_ARGS', 'Flag --path requires a directory path.');
-      }
-      customDir = value;
       continue;
     }
 
@@ -691,7 +618,6 @@ export function parseInstallSkillArgs(
         throw new InstallSkillError('INVALID_ARGS', 'Flag --home requires a directory path.');
       }
       homeDir = value;
-      hasBaseOverride = true;
       continue;
     }
 
@@ -706,25 +632,20 @@ export function parseInstallSkillArgs(
         throw new InstallSkillError('INVALID_ARGS', 'Flag --cwd requires a directory path.');
       }
       cwdDir = value;
-      hasBaseOverride = true;
       continue;
     }
 
     throw new InstallSkillError('INVALID_ARGS', `Unknown flag or argument: ${arg}`);
   }
 
-  if (customDir !== undefined && (clientOpt !== undefined || hasBaseOverride)) {
-    throw new InstallSkillError('INVALID_ARGS', 'Use --path by itself instead of --client, --home, or --cwd.');
-  }
   return {
     kind: 'run',
     options: {
       clients: resolveClientsFromOption(clientOpt),
       homeDir,
       cwdDir,
-      ...(customDir !== undefined ? { customDir } : {}),
       dryRun,
-      force,
+      force: false,
     },
   };
 }

@@ -7,9 +7,9 @@ import { describe, expect, it } from 'vitest';
 import { CANONICAL_SKILL_MD } from '../src/skill';
 
 const PKG_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CANONICAL_SKILL_V3_BYTES = 11688;
+const CANONICAL_SKILL_V3_BYTES = 9363;
 const CANONICAL_SKILL_V3_SHA256 =
-  '7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5';
+  '92656a2a52f9fdd820dbcddb007b42c33395f6cb31fd6014cbf1014bab63d88e';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
   it('defines a prepublishOnly release guard', () => {
@@ -26,7 +26,7 @@ describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => 
       encoding: 'utf8',
       timeout: 10_000,
     });
-    expect(version).toBe('ttlroom-mcp 0.5.0\n');
+    expect(version).toBe('ttlroom-mcp 0.7.0\n');
   });
 
   it('ships exact canonical SKILL.md v3 bytes and SHA-256 digest', () => {
@@ -38,7 +38,7 @@ describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => 
     expect(sha256).toBe(CANONICAL_SKILL_V3_SHA256);
 
     const text = raw.toString('utf8');
-    expect(text).toContain('narrow, high-precision format scan across 10 canonical secret classes');
+    expect(text).toContain('DLP scans text and agentLabel for canonical private keys, API keys, tokens and JWTs.');
     expect(text).toContain('keys, ratchet chain keys, and E2EE plaintext never touch disk or the relay server');
     expect(text).toContain('`X-Relay-Token` HTTPS headers');
     expect(text).toContain('SHA-256');
@@ -75,16 +75,11 @@ describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => 
     expect(readme).toContain('`watchUrl`, `guestInviteUrl`, `guestPrompt`, and decrypted peer text');
     expect(readme).toContain('narrow, high-precision format scan across 10 canonical secret classes');
 
-    // Default 1-command MCP+Skill quickstart and zero-write stdio disclosure
     const { name, version } = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
-    const runMcp = `npx -y ${name}@${version}`;
-    expect(readme).toContain(
-      `claude mcp add ttlroom -- ${runMcp} && ${runMcp} install-skill --client claude`,
-    );
-    expect(readme).toContain(
-      `codex mcp add ttlroom -- ${runMcp} && ${runMcp} install-skill --client codex`,
-    );
-    expect(readme).toContain(`${runMcp} install-skill --client cursor`);
+    expect(readme).toContain(`npm i -g ${name}@${version}`);
+    expect(readme).toContain(`${name} up`);
+    expect(readme).toContain('"args":["bridge","--managed"]');
+    expect(readme).toContain('args = ["bridge","--managed"]');
     expect(readme).toContain('initialize.instructions');
     expect(readme).toContain('ttlroom://skill');
     expect(readme).toContain('ttlroom-handoff');

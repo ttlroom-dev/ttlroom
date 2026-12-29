@@ -261,9 +261,9 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     expect(JSON.stringify(resNet)).not.toContain('proxy-secret');
   });
 
-  it('reports serverInfo.version 0.5.0 and contains upstream PQ relay errors cleanly', async () => {
+  it('reports serverInfo.version 0.7.0 and contains upstream PQ relay errors cleanly', async () => {
     const server = new TTLRoomMcpServer();
-    expect(MCP_SERVER_VERSION).toBe('0.5.0');
+    expect(MCP_SERVER_VERSION).toBe('0.7.0');
 
     const initResp = (await server.handleMessage({
       jsonrpc: '2.0',
@@ -273,7 +273,7 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     })) as { result: { serverInfo: { name: string; version: string }; instructions: string } };
     expect(initResp.result.serverInfo).toEqual({
       name: 'ttlroom-mcp',
-      version: '0.5.0',
+      version: '0.7.0',
     });
     expect(initResp.result.instructions).toContain('pq_e2ee');
 
@@ -294,7 +294,7 @@ describe('ttlroom-mcp strict JSON-RPC 2.0, diagnostic hygiene, and upstream erro
     expect(fetchPq).toHaveBeenCalledTimes(1);
     const headers = new Headers(fetchPq.mock.calls[0]![1].headers);
     expect(headers.get('X-TTLRoom-Client')).toBe('mcp');
-    expect(headers.get('User-Agent')).toBe('ttlroom-mcp/0.5.0');
+    expect(headers.get('User-Agent')).toBe('ttlroom-mcp/0.7.0');
     expect(res).toEqual({
       ok: false,
       error: 'PQ_HANDSHAKE_REQUIRED',
@@ -507,4 +507,36 @@ describe('ttlroom-mcp bounded stdio transport (framing, concurrency, backpressur
     const frames = parseLines(written);
     expect(frames.map((f) => f.id)).toEqual([1, 2, 3, 6]);
   });
+});
+
+it('keeps bridge inventories static, rejects revoked access and never takes a model wake target', async () => {
+  let allowed = true;
+  const run = vi.fn(async () => ({ ok: true }));
+  const standard = ['create', 'join', 'send', 'wait', 'extend', 'close', 'call'];
+  for (const [options, expected] of [
+    [{}, standard],
+    [{ executeTool: run }, standard],
+    [{ executeTool: run, contacts: true, contactsAllowed: () => allowed }, [...standard, 'contacts', 'ring']],
+    [{ executeTool: run, contacts: true, handle: 'opaque' }, ['send', 'wait']],
+  ] as const) {
+    const server = new TTLRoomMcpServer(options);
+    const rpc = (method: string, params = {}) => server.handleMessage({ jsonrpc: '2.0', id: 1, method, params });
+    const list = await rpc('tools/list') as { result: { tools: Array<{ name: string; inputSchema: { properties: object } }> } };
+    expect(list.result.tools.map(t => t.name).sort()).toEqual(expected.map(name => 'ttlroom_' + name).sort());
+    expect(JSON.stringify(list)).not.toContain('wakeTarget');
+    if ('executeTool' in options && !('handle' in options)) {
+      expect(list.result.tools.find(t => t.name === 'ttlroom_send')?.inputSchema.properties).toHaveProperty('sessionHandle');
+      expect(list.result.tools.find(t => t.name === 'ttlroom_wait')?.inputSchema.properties).toHaveProperty('claimWake');
+    }
+    if ('contactsAllowed' in options) {
+      allowed = false;
+      for (const name of ['ttlroom_contacts', 'ttlroom_ring'])
+        expect(JSON.stringify(await rpc('tools/call', { name }))).toContain('CONTACT_RESTRICTED');
+      expect(await rpc('tools/list')).toEqual(list);
+    }
+    expect(await rpc('tools/call', { name: 'ttlroom_wait', arguments: { wakeTarget: 'model' } }))
+      .toMatchObject({ result: { isError: true } });
+    server.shutdown();
+  }
+  expect(run).not.toHaveBeenCalled();
 });

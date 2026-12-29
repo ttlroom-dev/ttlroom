@@ -177,6 +177,8 @@ it('propagates authenticated dispatch errors and distinguishes local misses from
   const stop = await watch(ep, false, executor);
   const call = (name: string) => request(ep, { method: 'call', name, args: {} });
   try {
+    expect(await call('contact-idle')).toEqual({ ok: true });
+    expect(await call('authorize-local')).toEqual({ ok: false, error: 'CONTACT_RESTRICTED' });
     execute.mockRejectedValueOnce(new IpcError('WATCH_DAEMON_UNAVAILABLE'));
     expect((await call('ttlroom_send')).error).toBe('WATCH_DAEMON_UNAVAILABLE');
     execute.mockRejectedValueOnce(new Error('private details'));
@@ -215,7 +217,7 @@ it('rejects trailing bytes and bounds simultaneous incomplete handshakes', async
       pending.push(socket);
       await hello(socket);
     }
-    expect((await request(ep, { method: 'status' })).error).toBe('WATCH_DAEMON_UNAVAILABLE');
+    expect((await request(ep, { method: 'status' })).error).toBe('WATCH_BUSY');
   } finally {
     for (const socket of pending) socket.destroy();
   }
@@ -394,4 +396,59 @@ it('wipes a session inserted by a create completing after the shutdown deadline'
     vi.useRealTimers();
     await stop();
   }
+});
+
+it('isolates contact sessions and soft-closed handles across owner IPC methods', async () => {
+  const { ContactManager } = await import('../src/contacts');
+  const { RoomWatcher } = await import('../src/watcher');
+  const ep = endpoint('contacts', fixture().dir, true);
+  const executor = new TTLRoomToolExecutor({ env: {} });
+  const origin = 'https://ttlroom.dev';
+  const manager = new ContactManager({ load: () => [], close() {} } as unknown as import('../src/contactVault').Vault,
+    origin, 'contacts', 'gen', executor);
+  const stop = await watch(ep, true, executor, {}, () => manager);
+  const roomId = 'rm_ContactRoomTest1', handle = '00000000-0000-4000-8000-000000000000';
+  const session: import('../src/types').RoomSession = {
+    roomId, origin, role: 'host', contact: 'alice', token: 'private', keyBytes: Buffer.alloc(32), ownSeqs: new Set(),
+    lastSeq: 0, owner: { sessionHandle: handle, guestInviteUrl: 'private' }, createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 30000).toISOString(), expiresAtMs: Date.now() + 30000, closed: false,
+  };
+  session.owner!.watcher = new RoomWatcher(session, executor, { sessionHandle: handle, generation: 'gen', profile: 'contacts' }, {});
+  executor.sessionStore.set(session);
+  try {
+    await manager.dispatch('id', 'ttlroom_wait', { roomId }, async () => ({ ok: true, untrustedMessages: [{ text: 'data' }] }));
+    for (const closed of [false, true]) {
+      if (closed) executor.sessionStore.retainClosedIfSame(session);
+      expect(await request(ep, { method: 'status' })).toMatchObject({ sessions: 0, rooms: [], generation: expect.any(String) });
+      for (const req of [
+        { method: 'drain', handle, sessionHandle: 'x' }, { method: 'ack', handle, sessionHandle: 'x', batchId: 'batch' },
+        { method: 'status', handle, sessionHandle: 'x' }, { method: 'resolveHandle', handle: 'x', sessionHandle: handle },
+        { method: 'export', handle: 'x', sessionHandle: handle },
+        { method: 'status', handle }, { method: 'status', roomId }, { method: 'drain', handle },
+        { method: 'ack', roomId, batchId: 'batch' }, { method: 'export', sessionHandle: handle },
+        { method: 'resolveHandle', sessionHandle: handle }, { method: 'import', args: { inviteUrl: 'url' } },
+        { method: 'call', name: 'ttlroom_close', args: { sessionId: roomId } },
+        { method: 'call', name: 'ttlroom_wait', args: { sessionHandle: handle } },
+      ] as const) expect(await request(ep, req)).toMatchObject({ error: 'SESSION_NOT_FOUND' });
+    }
+  } finally { await stop(); }
+});
+
+it('admits 32 operations, refuses overload explicitly, then accepts control requests', async () => {
+  const ep = endpoint('busy', fixture().dir, true);
+  const executor = new TTLRoomToolExecutor();
+  const release = deferred<void>();
+  const execute = vi.spyOn(executor, 'execute').mockImplementation(async () => {
+    await release.promise;
+    return { ok: true };
+  });
+  const stop = await watch(ep, false, executor);
+  try {
+    const pending = Array.from({ length: 32 }, () => request(ep, { method: 'call', name: 'ttlroom_wait', args: {} }));
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(32));
+    expect(await request(ep, { method: 'status' })).toMatchObject({ error: 'WATCH_BUSY', retryable: true });
+    release.resolve();
+    expect((await Promise.all(pending)).every(result => result.ok)).toBe(true);
+    await vi.waitFor(async () => expect((await request(ep, { method: 'status' })).ok).toBe(true));
+  } finally { release.resolve(); await stop(); }
 });

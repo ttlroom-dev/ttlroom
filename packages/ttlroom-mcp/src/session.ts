@@ -58,6 +58,7 @@ export type SessionLookupResult =
  * Enforces both passive unref'd TTL expiry timers and use-time expiry erasure.
  */
 export class RoomSessionStore {
+  private readonly contactRooms = new Map<string, { roomId: string; handle?: string; alias: string; group: string }>();
   private readonly publicRooms = new Set<string>();
   private readonly sessions = new Map<string, RoomSession>();
   private readonly closedOwners = new Map<string, ClosedEntry>();
@@ -141,7 +142,7 @@ export class RoomSessionStore {
     const session = this.sessions.get(roomId);
     if (!session || this.now() < session.expiresAtMs) return;
     const observe = this.observeExpiry;
-    if (session.publicDoor || !observe || session.closed || session.owner || session.finalTurnOnly ||
+    if (session.contact || session.publicDoor || !observe || session.closed || session.owner || session.finalTurnOnly ||
         !(this.now() < Date.parse(session.createdAt) + 86_400_000)) {
       this.zeroAndDeleteIfSame(session, true);
       return;
@@ -177,7 +178,7 @@ export class RoomSessionStore {
   }
 
   updateExpiry(session: RoomSession, expiresAt: unknown): void {
-    if (session.publicDoor || this.sessions.get(session.roomId) !== session || session.closed || typeof expiresAt !== 'string') return;
+    if (session.contact || session.publicDoor || this.sessions.get(session.roomId) !== session || session.closed || typeof expiresAt !== 'string') return;
     const ms = Date.parse(expiresAt);
     // A status read started before an extension can finish after the SSE event.
     if (!Number.isFinite(ms) || ms <= this.now() || ms <= session.expiresAtMs ||
@@ -187,12 +188,32 @@ export class RoomSessionStore {
     this.scheduleExpiry(session.roomId, ms, () => { void this.refreshIfDue(session.roomId); });
   }
 
+  contactInfo(roomId: unknown, handle?: unknown) {
+    if (typeof roomId === 'string') return this.contactRooms.get(roomId);
+    if (typeof handle === 'string') return [...this.contactRooms.values()].find(info => info.handle === handle);
+  }
+
+  isContact(roomId: unknown, handle?: unknown): boolean {
+    if (typeof roomId === 'string' && (this.sessions.get(roomId)?.contact || this.contactRooms.has(roomId))) return true;
+    if (typeof handle !== 'string') return false;
+    return !!this.resolveHandle(handle)?.contact || !!this.contactInfo(undefined, handle);
+  }
+
   isPublic(roomId: unknown): boolean {
     return typeof roomId === 'string' && (!!this.sessions.get(roomId)?.publicDoor || this.publicRooms.has(roomId));
   }
 
   set(session: RoomSession): void {
     // Keep only a bounded room-id marker after erasure, including access-loss errors.
+    this.contactRooms.delete(session.roomId);
+    if (session.contact) {
+      this.contactRooms.set(session.roomId, {
+        roomId: session.roomId, handle: session.owner?.sessionHandle, alias: session.contact,
+        group: session.contactGroup ?? 'unknown:' + session.roomId,
+      });
+      if (this.contactRooms.size > MAX_EXPIRED_TOMBSTONES)
+        this.contactRooms.delete(this.contactRooms.keys().next().value!);
+    }
     this.publicRooms.delete(session.roomId);
     if (session.publicDoor) {
       if (session.owner) throw new Error('Public rooms cannot have an owner');
@@ -396,6 +417,7 @@ export class RoomSessionStore {
     }
     this.sessions.clear();
     this.publicRooms.clear();
+    this.contactRooms.clear();
     for (const roomId of this.closedOwners.keys()) {
       this.removeClosedHandle(roomId);
     }

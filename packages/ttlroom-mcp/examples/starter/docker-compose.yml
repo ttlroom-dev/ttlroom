@@ -1,0 +1,24 @@
+services:
+  host:
+    build:
+      context: ../..
+      dockerfile: examples/starter/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:?Set a verified Node 24 image including its digest}
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=16m"]
+    stop_grace_period: 30s
+    restart: "on-failure:3"
+    volumes:
+      - type: volume
+        source: identity
+        target: /data
+    deploy:
+      replicas: 1
+volumes:
+  identity:
+    driver: local

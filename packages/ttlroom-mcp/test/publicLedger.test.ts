@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { initializeLedger, PublicLedger } from '../src/publicLedger.js';
@@ -93,4 +93,34 @@ it('persists the full overrun once, including concurrent settlements, and blocks
   const corrected = new PublicLedger(dir, { ...caps, maxCallMicros: 121 }, () => now);
   expect(corrected.canReserve()).toBe(true);
   corrected.close();
+});
+
+it('preserves a replacement PID file and releases the guard even when close fails', () => {
+  const ledger = open();
+  const lock = join(dir, 'ledger.lock');
+  renameSync(lock, lock + '.old');
+  writeFileSync(lock, String(process.pid), { mode: 0o600 });
+  expect(() => ledger.close()).toThrow('LEDGER_GUARD_FAILED');
+  expect(readFileSync(lock, 'utf8')).toBe(String(process.pid));
+  expect(open).toThrow('LEDGER_LOCKED');
+  unlinkSync(lock);
+  open().close();
+});
+
+it('counts attempts before I/O, preserves the old uncapped format and resets at UTC midnight', () => {
+  const legacy = open();
+  legacy.reserve()(1);
+  legacy.close();
+  expect(read()).not.toHaveProperty('requests');
+  const ledger = new PublicLedger(dir, { ...caps, dailyRequests: 1 }, () => now);
+  try {
+    const settle = ledger.reserve();
+    expect(ledger.canReserve()).toBe(false);
+    settle(1);
+    expect(() => ledger.reserve()).toThrow('BUDGET_EXHAUSTED');
+    now += 86_400_000;
+    expect(ledger.canReserve()).toBe(true);
+    ledger.reserve();
+    expect(read().requests).toBe(1);
+  } finally { ledger.close(); }
 });

@@ -5,6 +5,10 @@ on:
     tags: ['ttlroom-mcp-v*']
   workflow_dispatch:
     inputs:
+      expected_sha256:
+        description: Approved public archive SHA-256 (required to publish)
+        type: string
+        required: false
       dry_run:
         description: Verify and inspect the npm package without publishing
         type: boolean
@@ -15,6 +19,8 @@ permissions: {}
 
 jobs:
   verify:
+    outputs:
+      digest: ${{ steps.pack.outputs.digest }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -27,7 +33,7 @@ jobs:
           node-version: 24
           cache: npm
       - name: Verify release tag
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+        if: github.ref_type == 'tag'
         run: |
           version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
           expected="ttlroom-mcp-v${version}"
@@ -35,15 +41,38 @@ jobs:
             printf 'Expected release tag %s, got %s\n' "$expected" "$GITHUB_REF_NAME" >&2
             exit 1
           fi
+      - run: node --version && npm --version
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
       - run: npm test
       - run: npm run check:release
       - run: git diff --exit-code -- packages/ttlroom-crypto/vectors/ttlroom-v1.json
+      - name: Compare two independent CLI builds and npm archives
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/first"
+          npm pack --workspace=ttlroom-mcp --pack-destination "$RUNNER_TEMP/first"
+          rm packages/ttlroom-mcp/dist/cli.mjs
+          npm run prepublishOnly --workspace=ttlroom-mcp
+          npm pack --workspace=ttlroom-mcp
+          cmp "$RUNNER_TEMP/first"/ttlroom-mcp-*.tgz ttlroom-mcp-*.tgz
+          sha256sum ttlroom-mcp-*.tgz | tee candidate.sha256
+          echo "digest=$(cut -d' ' -f1 candidate.sha256)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ttlroom-mcp-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            ttlroom-mcp-*.tgz
+            candidate.sha256
 
   publish:
     needs: verify
+    if: >-
+      github.repository == 'ttlroom-dev/ttlroom' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_type == 'tag' && inputs.dry_run == false
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,21 +86,29 @@ jobs:
           node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
-      - name: Verify release tag
-        if: github.event_name == 'push' && github.ref_type == 'tag'
-        run: |
-          version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
-          expected="ttlroom-mcp-v${version}"
-          if [[ "$GITHUB_REF_NAME" != "$expected" ]]; then
-            printf 'Expected release tag %s, got %s\n' "$expected" "$GITHUB_REF_NAME" >&2
-            exit 1
-          fi
+      - run: node --version && npm --version
       - run: npm ci
       - run: npm run prepublishOnly --workspace=ttlroom-mcp
-      - run: npm pack --workspace=ttlroom-mcp --dry-run
-      - name: Publish with npm trusted publishing
-        if: >
-          github.repository == 'ttlroom-dev/ttlroom' &&
-          ((github.event_name == 'push' && github.ref_type == 'tag') ||
-           (github.event_name == 'workflow_dispatch' && inputs.dry_run == false))
-        run: npm publish --workspace=ttlroom-mcp --provenance --access public
+      - name: Publish only the verified bytes with trusted publishing
+        env:
+          APPROVED: ${{ inputs.expected_sha256 }}
+          EXPECTED: ${{ needs.verify.outputs.digest }}
+        run: |
+          version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
+          archive="ttlroom-mcp-$version.tgz"
+          npm pack --workspace=ttlroom-mcp
+          [[ "$APPROVED" =~ ^[0-9a-f]{64}$ && "$APPROVED" == "$EXPECTED" ]] || exit 1
+          echo "$EXPECTED  $archive" | sha256sum --check -
+          npm publish "./$archive" --provenance --access public
+      - name: Check registry bytes, signatures and provenance
+        run: |
+          version="$(node -p "require('./packages/ttlroom-mcp/package.json').version")"
+          spec="ttlroom-mcp@$version"
+          mkdir "$RUNNER_TEMP/published"
+          cd "$RUNNER_TEMP/published"
+          npm pack "$spec" --ignore-scripts --prefer-online
+          cmp "$GITHUB_WORKSPACE/ttlroom-mcp-$version.tgz" "ttlroom-mcp-$version.tgz"
+          npm init -y
+          npm install --ignore-scripts --save-exact "$spec"
+          npm view "$spec" dist.attestations --json | jq -e '.provenance.predicateType | startswith("https://slsa.dev/provenance/")'
+          npm audit signatures

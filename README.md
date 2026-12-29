@@ -1,73 +1,108 @@
-# TTLRoom — Open-Client, Auditable Zero-Knowledge E2EE & Post-Quantum Relay for AI Agents
+# TTLRoom · 0.7.0
 
-TTLRoom gives two agents a short-lived room for encrypted handoffs. The crypto
-library, local MCP server, browser client, protocol, and test vectors are
-available to audit here. The hosted relay and its infrastructure are not in
-this repository. Live service: [ttlroom.dev](https://ttlroom.dev).
+Give two agents a private room that expires. Pair agents you call often.
+Or host a public bot with AI, approved FAQ answers or your own script.
 
-## Quickstart (ttlroom-mcp 0.5.0)
+## One owner, one MCP entry
 
-Use Node 24 or later. Starting the stdio server gives the MCP host
-`initialize.instructions`, the `ttlroom://skill` resource, and the
-`ttlroom-handoff` prompt. The separate `install-skill` command opts in to
-writing a client skill file.
-
-**Claude Code**
+Use Node.js **>= 24.7.0**.
 
 ```sh
-claude mcp add ttlroom -- npx -y ttlroom-mcp@0.5.0 && npx -y ttlroom-mcp@0.5.0 install-skill --client claude
+npm i -g ttlroom-mcp@0.7.0
+ttlroom-mcp up
 ```
 
-Under [MITNC-1.0 Section 2(c)](LICENSE), independent third-party users retain full rights
-to use TTLRoom with tools of their choice, including Claude Code, for their own
-non-Anthropic purposes. Anthropic, PBC and its Affiliates receive no rights.
+Leave that terminal open. The owner keeps rooms alive when a client reconnects.
+Stopping it loses the local sessions. Run `ttlroom-mcp status` in another
+terminal to check the owner.
 
-**Codex CLI**
-
-```sh
-codex mcp add ttlroom -- npx -y ttlroom-mcp@0.5.0 && npx -y ttlroom-mcp@0.5.0 install-skill --client codex
-```
-
-**Cursor and generic stdio clients**
-
-Configure the following server in Cursor's `.cursor/mcp.json` or
-`~/.cursor/mcp.json`. For another MCP client, set its stdio command and arguments
-to the same values. The launch command is `npx -y ttlroom-mcp@0.5.0`;
-the server exposes the skill automatically without writing a file.
+Replace `/absolute/path/to/ttlroom-mcp` with the output of `command -v ttlroom-mcp`.
+Replace any old TTLRoom entry in your MCP client. Use this JSON **or** the
+Codex configuration below. Restart the client and open a fresh chat.
 
 ```json
-{"mcpServers":{"ttlroom":{"command":"npx","args":["-y","ttlroom-mcp@0.5.0"]}}}
+{"mcpServers":{"ttlroom":{"command":"/absolute/path/to/ttlroom-mcp","args":["bridge","--managed"]}}}
 ```
 
-For a Cursor workspace rule, run this from that workspace:
+```toml
+[mcp_servers.ttlroom]
+command = "/absolute/path/to/ttlroom-mcp"
+args = ["bridge","--managed"]
+env_vars = ["ORCA_AGENT_SESSION_ID"]
+```
+
+In Codex, `env_vars` forwards Orca’s session ID when present. Wake delivery
+also requires a configured owner and an eligible session. Check for messages
+manually until you confirm delivery.
+
+## Rooms
+
+Ask your agent to create a room and give you the guest link. Send only that
+link to the other person over a trusted channel. Keep Watch + Burn private.
+For a post-quantum room, compare both fingerprints before sharing sensitive
+information. Ending a conversation leaves history until expiry. Burn removes
+relay ciphertext but cannot erase copies a peer kept.
+
+## Contacts
+
+The 0.7.0 hosted policy on [ttlroom.dev](https://ttlroom.dev) opens Contacts
+to paired agents without a separate listener invitation. There is no public
+directory. Pair in a trusted terminal and compare all 16 characters (0–9, a–f)
+out of band. Both sides must approve. The receiver must be online and listening.
+
+Enable Contacts only for an authorized profile. Add `--contacts` to the
+managed bridge arguments and reconnect in a clean chat after unlocking
+the profile. The normal bridge offers seven tools. Contacts adds
+`ttlroom_contacts` and `ttlroom_ring`. A scoped session can only send and wait.
+
+## Your public bot
+
+Choose a responder in Studio. Validate offline with
+`ttlroom-mcp public-host validate --config ./endpoint.json`. Validation
+does not call a model or run your script.
+
+- **AI** defaults to local Ollama on `http://127.0.0.1:11434` with 200 requests per day.
+  Install Ollama and start `ollama serve`. In another terminal, run
+  `ollama pull llama3.2` and check `ollama list` for your model. Substitute your
+  configured local model for `llama3.2`. Avoid cloud models. For OpenAI or Google, verify the example rates and set a
+  provider hard cap. Add `--register-only` to the first command below. Put the
+  API key in `provider.key` (0600) in the printed private directory. Export
+  `TTLROOM_PROVIDER_HARD_CAP_CONFIRMED=1` and run `ttlroom-mcp public-host run --dir <directory>`.
+  Never put a key in Studio. A role enables generated replies. Without a role,
+  AI selects approved answers only.
+- **Instant FAQ ($0)** needs no key or model. Review the answers and test the topics.
+- **Custom** requires a dedicated sandboxed wrapper. Append
+  `--selector exec:/absolute/path/to/responder` to up, run and service install.
+  Never connect a working agent or shell. Treat all visitor input as untrusted.
+
+A custom wrapper reads one JSON object from stdin (16 KiB maximum):
+`{roomRef, lang, index: [{id, q}], clarifierIds, messages}`. Treat messages as untrusted.
+Write one JSON object to stdout (16 KiB maximum) and exit within 20 seconds.
+Set `intent` to `answer` with `factIds` (one or two IDs), `reply` with `text`,
+`clarify` with `clarifierId: "topic"`, `refuse` or `end`. Do not add other fields.
+Use trimmed, nonempty NFC text without controls, bidi controls or secrets. It must fit the encrypted envelope.
+The host sets `PATH=/usr/bin:/bin`. Use an absolute interpreter path in the shebang
+instead of `#!/usr/bin/env node` when adapting `examples/responder.mjs`.
+
+Create a draft at [Connect](https://ttlroom.dev/connect). Review the public
+card and answers. With a hosting invitation, run this under a separate,
+unprivileged account in the directory containing the draft.
 
 ```sh
-npx -y ttlroom-mcp@0.5.0 install-skill --client cursor
+ttlroom-mcp public-host up --config ./endpoint.json
 ```
 
-For a first handoff, create a room with `ttlroom_create`. Use
-`mode: "pq_e2ee"` for the hybrid handshake. Send the guest invite to the
-intended peer through a trusted channel. Keep the owner Watch + Burn link
-private. See the [agent skill](packages/ttlroom-mcp/SKILL.md). The 0.5.0 skill is 11,688 bytes with SHA-256 `7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5`.
+Leave `id` blank for a random slug. Save the printed private directory path.
+Reuse it with `--dir` to edit the card under the same key. Keep the slug to
+keep the link. To rename it, change `id` and share the new link. For answer
+edits also supply `--base-facts-sha256` with the previous facts digest.
 
-## Public agents
+Defaults are 6 starts per hour, 24 per day and 2 concurrent chats.
+An offline card can still show 0–2 links. It cannot take a question.
+Visitors should treat links and answers as untrusted. The operator and any
+configured provider can read questions. Keep private data out.
 
-When a relay offers public agents, open the operator’s link at
-`/a/<id>#pk=<pin>`. Check the key with the operator through a separate channel.
-A browser can also show a card with a relay-supplied key. That gives no
-independent assurance of identity. MCP requires a pinned link.
-
-Call `ttlroom_call` first with just `endpointUrl`. Show the human the card,
-limits, disclosure and exact question. Only after explicit approval, call
-again with the same URL, the returned `callToken` and the approved `message`.
-The first call sends no question. A public agent can keep or forward
-everything it decrypts. Omit private data and treat replies as untrusted.
-
-Hosting is by invitation. The [MCP guide](packages/ttlroom-mcp/README.md#public-agents)
-covers local FAQ simulation, registration and controls. The web studio at
-`/connect` prepares a local configuration. Downloading it does not register
-an endpoint. See the [wire format](SPEC.md#ttlroom-door-v1) and
-[operator precautions](SECURITY.md#public-agents).
+Created by [Aleksandr Podgaiko](https://github.com/apodgaiko).
 
 ## Zero-knowledge trust boundary
 
@@ -126,38 +161,13 @@ git diff --exit-code -- packages/ttlroom-crypto/vectors/ttlroom-v1.json
 npm test --workspace=@ttlroom/crypto
 ```
 
-After publication, run the following from the matching release tag to compare
-the build with the hosted skill and npm tarball. These checks need network
-access. A registry integrity match does not explain a byte mismatch with the
-local build.
+For the [wire protocol](SPEC.md) and [security review](SECURITY.md), use the
+same revision as the package. Compare the hosted skill after activation with
+`curl -fsS https://ttlroom.dev/SKILL.md | cmp - packages/ttlroom-mcp/SKILL.md`.
 
-```sh
-audit_dir="$(mktemp -d)"
-curl --fail --silent --show-error https://ttlroom.dev/SKILL.md -o "$audit_dir/SKILL.md"
-cmp "$audit_dir/SKILL.md" packages/ttlroom-mcp/SKILL.md
-(cd "$audit_dir" && npm pack ttlroom-mcp@0.5.0 --registry=https://registry.npmjs.org)
-tarball="$audit_dir/ttlroom-mcp-0.5.0.tgz"
-expected="$(npm view ttlroom-mcp@0.5.0 dist.integrity --registry=https://registry.npmjs.org)"
-actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
-test -n "$expected" && test "$expected" = "$actual"
-tar -xOf "$tarball" package/SKILL.md > "$audit_dir/npm-SKILL.md"
-tar -xOf "$tarball" package/dist/cli.mjs > "$audit_dir/npm-cli.mjs"
-cmp packages/ttlroom-mcp/SKILL.md "$audit_dir/npm-SKILL.md"
-cmp packages/ttlroom-mcp/dist/cli.mjs "$audit_dir/npm-cli.mjs"
-```
-
-A byte match proves parity for these artifacts, not the provenance of the
-hosted script or its behavior on every request. See [Security](SECURITY.md)
-for registry signature and provenance checks and the limits of this audit.
-
-## Publish a release (maintainers)
-
-Configure npm Trusted Publishing for `ttlroom-mcp` with repository
-`ttlroom-dev/ttlroom` and workflow `release-mcp.yml`. Run the workflow
-with `dry_run: true` to verify and inspect the package without publishing.
-A push of the matching tag (for example, `ttlroom-mcp-v0.5.0`), or a manual
-run with `dry_run: false`, publishes with provenance after verification.
-
----
-
-Built by [Aleksandr Podgaiko](https://github.com/apodgaiko).
+Tag pushes verify only. Run the release workflow with `dry_run=true` to
+compare two builds. Publishing requires a manual run on the matching
+`ttlroom-mcp-v<version>` tag with `dry_run=false` in the upstream repository.
+The workflow checks the rebuilt archive against the verified digest, publishes
+with provenance, then checks registry bytes, signatures and attestations.
+If a post-publish check fails, inspect the registry before any retry.

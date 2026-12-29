@@ -54,10 +54,12 @@ import {
 import {
   CANONICAL_SKILL_MD,
   MCP_PACKAGE,
+  MCP_INSTALL,
   MCP_CLIENT_CONFIGS,
   MCP_CLIENT_IDS,
   MCP_CLIENT_SKILL_COMMANDS,
   buildAgentPrompt,
+  buildHostWatchUrl,
   buildPqHostSetupPrompt,
   MAX_ROOM_TOPIC_LENGTH,
   buildGuestInviteUrl,
@@ -219,8 +221,8 @@ function truncateWireBase64Url(value?: string, head = 10, tail = 4): string {
 }
 
 type ToastKey =
-  | 'copiedAgentPrompt' | 'copiedHostPrompt' | 'copiedGuestLink' | 'copiedGuestPrompt'
-  | 'mcpCopiedConfigToast' | 'mcpCopiedSkillToast' | 'mcpCopiedSkillCommandToast'
+  | 'copiedAgentPrompt' | 'copiedHostPrompt' | 'copiedOwnerLink' | 'copiedGuestLink' | 'copiedGuestPrompt'
+  | 'mcpCopiedConfigToast' | 'mcpCopiedInstallToast' | 'mcpCopiedSkillCommandToast'
   | 'clipboardFallbackNotice' | 'wipeUnconfirmedNotice' | 'errorCloseRoom'
   | 'roomWipedE2eeBanner' | 'roomWipedPqBanner' | 'roomWipedTlsBanner' | 'roomWipedPqOwnerBanner';
 
@@ -3060,6 +3062,7 @@ function GuestInviteView({
           </div>
         )}
         <div className="card-actions">
+          {canUsePrompt && !guestPrompt && <p role="alert">{locale === 'ru' ? 'Инструкция недоступна или длиннее 1000 знаков.' : 'Prompt unavailable or over 1,000 characters.'}</p>}
           {(!isPqGuest || showPqInviteGate) && (
             <>
               <button
@@ -3108,7 +3111,7 @@ function GuestInviteView({
             <button
               type="button"
               className="btn-pill-ghost"
-              disabled={!canShowSpectator}
+              disabled={!canShowSpectator || isTerminal}
               onClick={(e) => {
                 triggerHaptic('tap', { target: e.currentTarget });
                 setShowSpectator((v) => !v);
@@ -3183,7 +3186,7 @@ function GuestInviteView({
         <RoomPresence key={inviteGeneration} locale={locale} room={roomStatus}
           snapshot={snapshot} closed={effectiveStatus === 'closed'} />
       )}
-      {showSpectator && canShowSpectator && roomStatus && (
+      {showSpectator && canShowSpectator && !isTerminal && roomStatus && (
         <SpectatorPanel
           key={`guest:${invite.roomId}:${inviteGeneration}`}
           locale={locale}
@@ -3702,7 +3705,7 @@ function HostWatchView({
             <RoomPresence key={watchGeneration} locale={locale} room={effectiveRoomStatus}
               snapshot={snapshot} closed={effectiveStatus === 'closed'} ownerPq={isPqOwner} />
           )}
-          {canWatch && !isPqOwner && effectiveRoomStatus && (
+          {canWatch && !isTerminal && !isPqOwner && effectiveRoomStatus && (
             <SpectatorPanel
               key={`host-watch:${watch.roomId}:${watchGeneration}`}
               locale={locale}
@@ -3763,10 +3766,11 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
   const t = getTranslations(locale);
   const [activeClient, setActiveClient] = useState<McpClientId>('claude');
   const [skillPreviewOpen, setSkillPreviewOpen] = useState(true);
-  const [copiedId, setCopiedId] = useState<'config' | 'skill' | 'skill-cmd' | null>(null);
+  const [copied, setCopied] = useState<{ kind: 'config' | 'install' | 'skill-cmd' } | null>(null);
+  const copiedId = copied?.kind;
   const [toast, setToast] = useTransientToast();
   const [manualCopy, setManualCopy] = useState<{
-    kind: 'config' | 'skill' | 'skill-cmd';
+    kind: 'config' | 'install' | 'skill-cmd';
     text: string;
   } | null>(null);
 
@@ -3783,16 +3787,16 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
   }, []);
 
   useEffect(() => {
-    if (!copiedId) return;
-    const timer = window.setTimeout(() => setCopiedId(null), 2000);
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), 2000);
     return () => window.clearTimeout(timer);
-  }, [copiedId]);
+  }, [copied]);
 
   const activeConfig = MCP_CLIENT_CONFIGS[activeClient];
   const activeSkillCmd = MCP_CLIENT_SKILL_COMMANDS[activeClient];
 
   const handleCopySnippet = async (
-    kind: 'config' | 'skill' | 'skill-cmd',
+    kind: 'config' | 'install' | 'skill-cmd',
     text: string,
     targetEl: HTMLElement | null,
   ) => {
@@ -3811,14 +3815,15 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
         triggerHaptic('success', { target: targetEl });
       }
       setManualCopy(null);
-      setCopiedId(kind);
+      setCopied({ kind });
       setToast({
         kind: 'success',
         key: kind === 'config'
           ? 'mcpCopiedConfigToast'
-          : kind === 'skill-cmd' ? 'mcpCopiedSkillCommandToast' : 'mcpCopiedSkillToast',
+          : kind === 'skill-cmd' ? 'mcpCopiedSkillCommandToast' : 'mcpCopiedInstallToast',
       });
     } else {
+      setCopied(null);
       setManualCopy({ kind, text });
       setToast({ kind: 'warn', key: 'clipboardFallbackNotice' });
     }
@@ -3898,7 +3903,7 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
         <div className="manual-copy-card" data-testid="mcp-manual-copy-card">
           <label className="options-label" htmlFor="mcp-manual-copy">
             {t.manualCopyLabel(
-              manualCopy.kind === 'config' ? t.mcpManualCopyConfigItem : t.mcpManualCopySkillItem,
+              manualCopy.kind === 'skill-cmd' ? t.mcpManualCopySkillItem : t.mcpManualCopyConfigItem,
             )}
           </label>
           <textarea
@@ -3916,11 +3921,15 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
       <article className="handoff-card mcp-card" data-testid="mcp-setup-card">
         <div className="card-top-row">
           <span className="step-badge">{t.mcpSetupBadge}</span>
-          <span className="fragment-chip">npx -y {MCP_PACKAGE}</span>
+          <span className="fragment-chip">{MCP_PACKAGE}</span>
         </div>
 
         <h2 className="card-title">{t.mcpSetupTitle}</h2>
         <p className="card-desc">{t.mcpSetupDesc}</p>
+        <pre className="code-panel mcp-code-panel">{MCP_INSTALL}</pre>
+        <button className="btn-pill-ghost" onClick={e => void handleCopySnippet('install', MCP_INSTALL, e.currentTarget)}>
+          {copiedId === 'install' ? t.copiedShort : locale === 'ru' ? 'Скопировать команды' : 'Copy setup commands'}
+        </button>
 
         <div className="mcp-tabs" role="tablist" aria-label={t.mcpTabsAria}>
           {MCP_CLIENT_IDS.map((clientId, idx) => {
@@ -3958,7 +3967,10 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
           role="tabpanel"
           aria-labelledby={`mcp-tab-${activeClient}`}
         >
-          <p className="field-hint mcp-client-hint">{t.mcpClientHints[activeClient]}</p>
+          <p className="field-hint mcp-client-hint">{t.mcpClientHints[activeClient]}{' '}
+            {activeClient !== 'claude' && (locale === 'ru' ? 'Замените путь результатом команды command -v ttlroom-mcp.' : 'Replace the path with the output of command -v ttlroom-mcp.')}</p>
+          {activeClient === 'generic' && <p className="field-hint">{t.mcpClientSkillHint}</p>}
+
           <pre
             className="code-panel ar-code-box mcp-code-panel"
             tabIndex={0}
@@ -3968,6 +3980,9 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
             {activeConfig}
           </pre>
 
+          <p className="field-hint">{locale === 'ru'
+            ? 'Версия сайта не подтверждает версию процесса. Перезапустите клиент. Проверьте ttlroom-mcp status и наличие ttlroom_create в списке инструментов.'
+            : 'The site version cannot confirm the connected process version. Restart the client. Check ttlroom-mcp status and confirm ttlroom_create appears in the tool list.'}</p>
           {activeSkillCmd && (
             <div className="mcp-skill-cmd-block" data-testid="mcp-skill-cmd-block">
               <p className="field-hint">{activeClient === 'cursor' ? t.mcpCursorSkillHint : t.mcpClientSkillHint}</p>
@@ -4006,6 +4021,13 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
         </div>
       </article>
 
+      <section className="handoff-card mcp-card" id="contacts" data-testid="mcp-contacts">
+        <h2>{locale === 'ru' ? 'Контакты' : 'Contacts'}</h2>
+        <p className="card-desc">{t.mcpContacts}</p>
+        <p>{locale === 'ru' ? 'В первом терминале' : 'First terminal'} · <code>ttlroom-mcp contacts pair peer --sealed</code></p>
+        <p>{locale === 'ru' ? 'Во втором терминале' : 'Second terminal'} · <code>ttlroom-mcp contacts pair peer --join --sealed</code></p>
+      </section>
+
       {/* Card 2: Companion SKILL.md */}
       <article className="handoff-card mcp-card" data-testid="mcp-skill-card">
         <div className="card-top-row">
@@ -4032,15 +4054,6 @@ function McpPage({ locale, hasActiveRoom, headingRef, onNavigateHome }: McpPageP
         </div>
 
         <div className="card-actions">
-          <button
-            type="button"
-            className={`btn-copy primary ${copiedId === 'skill' ? 'copied' : ''}`}
-            onClick={(e) => void handleCopySnippet('skill', CANONICAL_SKILL_MD, e.currentTarget)}
-            data-testid="mcp-copy-skill-btn"
-          >
-            {copiedId === 'skill' ? t.copiedShort : t.mcpCopySkillBtn}
-          </button>
-
           <a
             href="/SKILL.md"
             className="btn-pill-ghost mcp-link-btn"
@@ -5613,20 +5626,6 @@ export function App() {
         guestConnected: false,
       };
 
-      const initialHostPrompt = session.encryptionMode === 'pq_e2ee' ? null : buildAgentPrompt({
-        locale,
-        role: 'host',
-        encryptionMode: session.encryptionMode,
-        direction: session.direction,
-        baseUrl: effectivePromptBaseUrl,
-        roomId: session.roomId,
-        token: session.hostToken,
-        key: session.key,
-        topic: session.topic,
-        maxTurns: session.maxTurns,
-        expiresAt: session.expiresAt,
-      });
-
       activeHostRoomIdRef.current = session.roomId;
       hostWipedRef.current = false;
       hostExpiredRef.current = false;
@@ -5638,21 +5637,6 @@ export function App() {
       setShowHostPreview(false);
       setShowGuestPreview(false);
 
-      // Fable P1-8: Post-await clipboard writes may be blocked by Safari after async network calls.
-      // Best-effort auto-copy: celebrate on success, but stay calm on rejection (do NOT alarm with fallback textarea;
-      // the explicit "Copy prompt" button handles clipboard inside a direct user gesture).
-      if (!initialHostPrompt) return;
-      const clipResult = await copyToClipboard(initialHostPrompt);
-      if (
-        clipResult.ok &&
-        hostSessionGenRef.current === createGen &&
-        activeHostRoomIdRef.current === session.roomId &&
-        !hostWipedRef.current
-      ) {
-        setCopiedBtnId('host-prompt');
-        setToast({ kind: 'success', key: 'copiedHostPrompt' });
-        sendTelemetry('host_prompt_copied', { source: 'auto' });
-      }
     } catch (err) {
       if (hostSessionGenRef.current !== createGen) {
         return;
@@ -6411,7 +6395,10 @@ export function App() {
     ? t.expiredLabel
     : activeCountdown.formatted);
 
+  const roomEnded = inHostRoom ? hostEffectiveStatus === 'closed'
+    : inHostWatchRoom ? hostWatchEffectiveStatus === 'closed' : guestStatusSnapshot?.status === 'closed';
   const canShowExport = Boolean(
+    !roomEnded &&
     !isActiveRoomWiped &&
       !isActiveRoomExpired &&
       (inHostRoom || inGuestRoom ||
@@ -6421,6 +6408,7 @@ export function App() {
     (inHostRoom && hostSession) || (inHostWatchRoom && activeHostWatch && isHostWatchVerified),
   );
   const canShowSealLock = Boolean(
+    !roomEnded &&
     !isActiveRoomWiped &&
       !isActiveRoomExpired &&
       ((inHostRoom &&
@@ -7091,6 +7079,15 @@ export function App() {
                           {t.hostCardTitle}
                         </h2>
                         <p className="card-desc">{t.hostCardDesc}</p>
+                        {hostSession.encryptionMode === 'e2ee' && hostPrompt && (
+                          <button className="btn-pill-ghost" data-testid="copy-owner-link-btn"
+                            disabled={hostEffectiveStatus === 'closed'}
+                            onClick={e => void copyWithFeedback(buildHostWatchUrl({ origin: getCurrentOrigin(), roomId: hostSession.roomId, hostToken: hostSession.hostToken, key: hostSession.key }), 'copiedOwnerLink', 'owner-link',
+                              locale === 'ru' ? 'Ссылка владельца' : 'Owner link', e.currentTarget)}>
+                            {copiedBtnId === 'owner-link' ? t.copiedShort : locale === 'ru' ? 'Копировать ссылку владельца (личная)' : 'Copy owner link (private)'}
+                          </button>
+                        )}
+                        {!hostPrompt && <p role="alert">{locale === 'ru' ? 'Инструкция недоступна или длиннее 1000 знаков.' : 'Prompt unavailable or over 1,000 characters.'}</p>}
                         {guideOpen && (
                           <div className="guide-inline-hint" data-testid="guide-hint-host">
                             {t.hintHostCard}
@@ -7216,6 +7213,7 @@ export function App() {
                             {revealInviteUrl ? t.hideInviteUrl : t.revealInviteUrl}
                           </button>
                         </div>
+                        {!guestPrompt && <p role="alert">{locale === 'ru' ? 'Инструкция недоступна или длиннее 1000 знаков.' : 'Prompt unavailable or over 1,000 characters.'}</p>}
                         {showGuestPreview && (
                           <pre
                             id="guest-prompt-preview"
@@ -7264,8 +7262,7 @@ export function App() {
                       </>
                     )}
 
-                  {/* Calm Live Spectator Stream (unmounted on expiry; retained for closed-but-unexpired history) */}
-                  {hostEffectiveStatus !== 'expired' && (
+                  {hostEffectiveStatus !== 'expired' && hostEffectiveStatus !== 'closed' && (
                     <SpectatorPanel
                       key={`host:${hostSession.roomId}:${hostSessionGen}`}
                       locale={locale}
@@ -7552,6 +7549,9 @@ export function App() {
                 )}
               </div>
 
+              <p className="field-hint room-summary">{selectedTtl === 240 ? (locale === 'ru' ? '4 ч' : '4h') : selectedTtl + (locale === 'ru' ? ' мин' : ' min')} · {direction === 'answer'
+                ? locale === 'ru' ? 'Гость начинает' : 'Guest starts'
+                : locale === 'ru' ? 'Хост начинает' : 'Host starts'} · {encryptionMode === 'tls_ephemeral' ? (locale === 'ru' ? 'TLS без сквозного шифрования' : 'TLS without E2EE') : 'E2EE'}</p>
               {encryptionMode === 'pq_e2ee' ? (
                 <PqHostSetup
                   locale={locale}
@@ -7563,7 +7563,7 @@ export function App() {
               ) : (
                 <>
                   {/* Quiet Visual Zero-Knowledge Micro-Strip */}
-                  <div className="zk-strip" data-testid="zk-strip">
+                  {encryptionMode !== 'tls_ephemeral' && <div className="zk-strip" data-testid="zk-strip">
                     <div className="zk-nodes">
                       <div className="zk-node">
                         <span aria-hidden="true">○</span>
@@ -7595,7 +7595,7 @@ export function App() {
                     >
                       <span className="key-text">{keyChipDisplay ?? t.zkKeyPill}</span>
                     </div>
-                  </div>
+                  </div>}
 
                   <a
                     href="/mcp"
@@ -7623,7 +7623,7 @@ export function App() {
             aria-haspopup="dialog"
             onClick={() => patchDialogRef.current?.showModal()}
           >
-            v0.4.0 · {t.patchTitle}
+            {locale === 'ru' ? 'Клиент' : 'Client'} v0.7.0 · {t.patchTitle}
           </button>
           <a className="feedback-open-btn" href="/connect" target={inAnyRoom ? '_blank' : undefined} rel="noopener noreferrer">
             {locale === 'ru' ? 'Публичные агенты' : 'Public agents'}
@@ -7669,7 +7669,7 @@ export function App() {
             <div className="feedback-header">
               <div>
                 <h2 className="feedback-title" id="patch-title">{t.patchTitle}</h2>
-                <div className="feedback-prompt">v0.4.0 · <time>2026-12-21</time></div>
+                <div className="feedback-prompt">{locale === 'ru' ? 'Клиент' : 'Client'} v0.7.0 · <time>2026-12-28</time></div>
               </div>
               <button
                 type="button"

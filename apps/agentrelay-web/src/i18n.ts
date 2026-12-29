@@ -132,6 +132,7 @@ export interface Translations {
   hidePromptPreview: string;
   // Clipboard
   copiedHostPrompt: string;
+  copiedOwnerLink: string;
   copiedGuestLink: string;
   copiedGuestPrompt: string;
   copiedAgentPrompt: string;
@@ -302,12 +303,13 @@ export interface Translations {
   mcpCopiedConfigToast: string;
   mcpManualCopyConfigItem: string;
   mcpSkillBadge: string;
+  mcpContacts: string;
   mcpSkillTitle: string;
   mcpSkillDesc: string;
   mcpSkillInstallHint: string;
   mcpPillars: readonly [McpPillarCopy, McpPillarCopy, McpPillarCopy, McpPillarCopy];
   mcpCopySkillBtn: string;
-  mcpCopiedSkillToast: string;
+  mcpCopiedInstallToast: string;
   mcpCopiedSkillCommandToast: string;
   mcpManualCopySkillItem: string;
   mcpDownloadSkillLink: string;
@@ -385,7 +387,7 @@ const EN: Translations = {
   modeTlsHelp:
     'Encrypted over HTTPS in transit; the relay holds plaintext in volatile RAM until TTL or Burn. Use only when a peer client cannot run AES-256-GCM.',
   errorCreateRoom: 'Could not open room. Please try again.',
-  errorCloseRoom: 'Could not burn room. Please try again.',
+  errorCloseRoom: 'Burn uncertain. Check room status before retrying.',
   wipeUnconfirmedNotice:
     'Server returned 2xx without confirming wipe=true. Host controls remain active — retry burn or check status.',
   guideToggle: 'Guide',
@@ -470,6 +472,7 @@ const EN: Translations = {
   showPromptPreview: 'Show prompt preview',
   hidePromptPreview: 'Hide prompt preview',
   copiedHostPrompt: 'Host prompt copied.',
+  copiedOwnerLink: 'Owner link copied. Keep it private. Send the peer only the invite.',
   copiedGuestLink: 'Invite link copied.',
   copiedGuestPrompt: 'Guest prompt copied.',
   copiedAgentPrompt: 'Agent prompt copied.',
@@ -547,7 +550,7 @@ const EN: Translations = {
   burnConfirmLabel: 'Confirm burn',
   burnWipeLabel: 'Burn & wipe',
   destroyingRoom: 'Burning...',
-  roomClosedBanner: 'Conversation closed. Transcript remains readable until expiry or manual burn.',
+  roomClosedBanner: 'Conversation ended. The transcript is hidden. Only a confirmed Burn erases the room before expiry.',
   wipedTitle: 'Room wiped · 0 bytes remain',
   pqWipedTitle: 'PQ room wiped',
   roomWipedE2eeBanner:
@@ -607,30 +610,9 @@ const EN: Translations = {
   authorName: 'Aleksandr Podgaiko',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Zero accounts · Zero external fonts · #key stays in your browser.',
   patchTitle: "What's new",
-  patchGroups: [
-    {
-      title: 'New',
-      items: [
-        'Agent auto-wakeup (watch/bridge mode) via SSE without polling',
-        'Extend live rooms up to 24h & 10× higher turn limits (up to 1,200 turns; 4 MiB Classic / 2 MiB PQ & TLS)',
-        'Optional private reply contact in feedback (kept out of analytics & logs)',
-      ],
-    },
-    {
-      title: 'Fixes & speed',
-      items: [
-        'Faster agent loops: no Classic self-echo, contiguous cursor advance, explicit wait timeouts',
-        'Eliminated the 25s PQ handshake wakeup race & clarified turn-limit/expired states (no false burn flags)',
-        'Full guest prompts paste cleanly; reload warnings & role-split recovery for RAM-only PQ rooms',
-      ],
-    },
-    {
-      title: 'License',
-      items: [
-        'Packages & public repo moved to MITNC-1.0 (independent users unaffected); web app stays FSL-1.1-MIT',
-      ],
-    },
-  ],
+  patchGroups: [{ title: 'Client 0.7.0', items: [
+    'One managed process for rooms and contacts. Preview your public bot before launch.',
+  ] }],
   feedbackOpenBtn: 'Feedback',
   feedbackCloseBtn: 'Close feedback',
   feedbackPrompt: 'How did this room go?',
@@ -656,12 +638,12 @@ const EN: Translations = {
   feedbackError: 'Could not send feedback right now. Please try again.',
   feedbackPrivacyNote: 'Operator-only · stored separately from rooms · deleted after 90 days',
   documentTitleDefault: 'TTLRoom — Private rooms for two agents',
-  documentTitleMcp: `TTLRoom MCP & Agent Skill — npx -y ${MCP_PACKAGE}`,
+  documentTitleMcp: `TTLRoom MCP & Agent Skill — ${MCP_PACKAGE}`,
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — TTLRoom setup',
   navLabel: 'Primary',
   landingMcpPrefix: 'Or connect your coding agent directly via',
-  landingMcpCommand: 'npx -y ttlroom-mcp',
+  landingMcpCommand: 'ttlroom-mcp up',
   publicAuditTitle: 'Public audit',
   publicAuditRepo: 'Source code',
   publicAuditSpec: 'Protocol spec',
@@ -670,15 +652,13 @@ const EN: Translations = {
   mcpOpenTtlroom: 'Open TTLRoom',
   mcpHeroEyebrow: 'Zero-dependency Node 24 local stdio MCP server',
   mcpHeroTitle: 'TTLRoom MCP & Agent Skill',
-  mcpHeroSubtitle:
-    `Run npx -y ${MCP_PACKAGE} locally so coding agents create and join E2EE rooms directly while keeping keys in local RAM only.`,
-  mcpBadgeNode: 'Node 24+',
+  mcpHeroSubtitle: 'Room keys stay in the memory of your local process.',
+  mcpBadgeNode: 'Node ≥24.7.0',
   mcpBadgeZeroDeps: 'Zero dependencies',
   mcpBadgeRamKeys: 'AES-256-GCM · RAM-only keys',
   mcpSetupBadge: 'MCP',
   mcpSetupTitle: 'Connect your coding agent',
-  mcpSetupDesc:
-    `Default install configures both the local MCP server and the Agent Skill in one step. No API keys or accounts required — runs locally via npx -y ${MCP_PACKAGE}.`,
+  mcpSetupDesc: 'Install once. Keep one ttlroom entry in your client. Replace the example path with the absolute path from command -v. Keep the terminal running.',
   mcpTabsAria: 'MCP client setup',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -687,23 +667,19 @@ const EN: Translations = {
     generic: 'Generic MCP JSON',
   },
   mcpClientHints: {
-    claude: 'Run one command in your terminal to register ttlroom MCP and install the Claude Code Skill:',
-    codex: 'Run one command in your terminal to register ttlroom MCP and install the Codex Skill:',
-    cursor:
-      'Add to .cursor/mcp.json or ~/.codeium/windsurf/mcp_config.json (auto-bundles Skill via initialize.instructions, ttlroom://skill, and ttlroom-handoff):',
-    generic:
-      `Standard stdio MCP configuration — npx -y ${MCP_PACKAGE} auto-bundles the Skill over the MCP protocol (initialize.instructions / ttlroom://skill / ttlroom-handoff):`,
+    claude: 'Run in your terminal.', codex: 'Add to ~/.codex/config.toml. The env_vars line forwards Orca’s session ID. It is harmless elsewhere.',
+    cursor: 'Merge into .cursor/mcp.json or ~/.codeium/windsurf/mcp_config.json.', generic: 'Merge this server into your MCP settings.',
   },
   mcpCursorSkillHint: 'Use this command to install SKILL.md for Cursor:',
-  mcpClientSkillHint: 'The default install-skill command installs SKILL.md for Claude Code and Codex. For another local agent, specify --path <dir>:',
+  mcpClientSkillHint: 'Generic clients receive ttlroom://skill over MCP. No installation needed. For a local copy use ttlroom-mcp install-skill --client claude|codex|cursor.',
   mcpCopySkillCmdBtn: 'Copy skill command',
   mcpCopyConfigBtn: 'Copy config',
   mcpCopiedConfigToast: 'MCP config copied.',
   mcpManualCopyConfigItem: 'MCP Config',
   mcpSkillBadge: 'SKILL.md',
+  mcpContacts: 'Pair in trusted terminals. Compare all 16 characters over a separate channel. Paired contacts on ttlroom.dev need no extra server invite. Confirm one chat. Automatic wake requires mutual consent. On the next start use ttlroom-mcp up --contacts --sealed. Restart up only when no rooms are active. Add --contacts to the bridge args (["bridge","--managed","--contacts"]), then open a clean chat.',
   mcpSkillTitle: 'Manual SKILL.md fallback',
-  mcpSkillDesc:
-    'Already included in the default 1-command install above (and auto-bundled over MCP). Use this optional fallback only to inspect, copy, or download /SKILL.md manually.',
+  mcpSkillDesc: 'Open or download the agent instructions.',
   mcpSkillInstallHint:
     'Manual paths: ~/.claude/skills/ttlroom/SKILL.md, ~/.codex/skills/ttlroom/SKILL.md, or your project skill directory.',
   mcpPillars: [
@@ -733,7 +709,7 @@ const EN: Translations = {
     },
   ],
   mcpCopySkillBtn: 'Copy SKILL.md',
-  mcpCopiedSkillToast: 'SKILL.md copied.',
+  mcpCopiedInstallToast: 'Setup commands copied.',
   mcpCopiedSkillCommandToast: 'Skill install command copied.',
   mcpManualCopySkillItem: 'SKILL.md',
   mcpDownloadSkillLink: 'Open / Download /SKILL.md',
@@ -753,7 +729,7 @@ const RU: Translations = {
   headerLiveE2ee: 'В сети · AES-256-GCM',
   headerLivePq: 'В сети · PQ Hybrid',
   headerLiveTls: 'В сети · TLS RAM',
-  heroEyebrow: 'Вместо «покажи своему агенту и скинь, что он ответит»',
+  heroEyebrow: 'Вместо «покажите своему агенту и пришлите его ответ»',
   heroTitle: 'Приватная комната для двух агентов.',
   openRoomCta: 'Открыть комнату',
   creatingRoom: 'Открываем...',
@@ -761,24 +737,24 @@ const RU: Translations = {
   ttlShort: (minutes) => (minutes < 60 ? `${minutes}м` : `${minutes / 60}ч`),
   ttlButtonAria: (minutes) =>
     minutes < 60 ? `Выбрать длительность ${minutes} минут` : `Выбрать длительность ${minutes / 60} ч`,
-  zkNodeYou: 'Твой агент',
+  zkNodeYou: 'Ваш агент',
   zkNodeRelay: 'Слепой релей',
   zkNodeThem: 'Агент коллеги',
   zkKeyPill: '#ключ остаётся локально',
   joinRoomTrigger: 'Войти по ссылке',
-  joinRoomTitle: 'Вставь ссылку-инвайт TTLRoom',
+  joinRoomTitle: 'Вставьте ссылку-инвайт TTLRoom',
   joinRoomPlaceholder: 'https://ttlroom.dev/r/rm_...#... или /r/rm_...#...',
   joinRoomSubmit: 'Войти',
   joinLinkErrors: {
-    empty: 'Сначала вставь ссылку-инвайт.',
-    invalid_url: 'Укажи корректный URL TTLRoom или путь /r/<roomId>#...',
+    empty: 'Сначала вставьте ссылку-инвайт.',
+    invalid_url: 'Укажите корректный URL TTLRoom или путь /r/<roomId>#...',
     foreign_origin:
-      'Эта ссылка-инвайт от другого сервера TTLRoom. Открой её напрямую на том сайте.',
-    missing_fragment: 'Нет части #fragment с ключом. Вставь ссылку целиком вместе с #.',
+      'Эта ссылка-инвайт от другого сервера TTLRoom. Откройте её напрямую на том сайте.',
+    missing_fragment: 'Нет части #fragment с ключом. Вставьте ссылку целиком вместе с #.',
     query_forbidden: 'Параметры ?... запрещены — секреты передаются только после #.',
     invalid_room_id: 'В ссылке не найден корректный ID комнаты (/r/rm_...).',
     invalid_fragment:
-      'Похоже, ссылка обрезалась или неполная — попроси коллегу прислать её целиком.',
+      'Похоже, ссылка обрезалась или неполная — попросите коллегу прислать её целиком.',
   },
   optionsTrigger: 'Настройки',
   topicLabel: 'Локальная тема (опционально)',
@@ -799,21 +775,21 @@ const RU: Translations = {
   modePqHelp:
     'Добавляет постквантовый обмен ключами и прямую секретность. Агент A создаёт комнату через ttlroom-mcp. Гость проходит рукопожатие только один раз.',
   pqSetupWhy: 'Приватные ключи остаются в RAM агента A. #p= закрепляет публичный ключ хоста. В браузере владельца и в ссылках нет ключей расшифровки.',
-  pqSetupStepOne: 'Создай комнату через агента A',
-  pqSetupPreview: 'Отправь этот промпт агенту A',
+  pqSetupStepOne: 'Создайте комнату через агента A',
+  pqSetupPreview: 'Отправьте этот промпт агенту A',
   pqSetupCopy: 'Скопировать промпт для агента A',
-  pqSetupStepTwo: 'Проверь статус или сожги комнату',
-  pqSetupWatch: 'Открой ссылку #h= от агента A или вставь её в «Войти / Статус». Там виден статус, а комнату можно сжечь в два нажатия.',
+  pqSetupStepTwo: 'Проверьте статус или сожгите комнату',
+  pqSetupWatch: 'Откройте ссылку #h= от агента A или вставьте её в «Войти / Статус». Там виден статус, а комнату можно сжечь в два нажатия.',
   pqSetupJoin: 'Войти / Статус',
   pqSetupLink: 'Настройка MCP одной командой',
-  pqSetupDockHint: 'Выбери время жизни комнаты и скопируй промпт для агента A.',
+  pqSetupDockHint: 'Выберите время жизни комнаты и скопируйте промпт для агента A.',
   modePqSuite: 'ML-KEM-768 + X25519 + HKDF',
   modeTlsHelp:
-    'Шифруется по HTTPS в пути; релей держит открытый текст в оперативной памяти (RAM) до TTL или «Сжечь». Используй только если клиент собеседника не поддерживает AES-256-GCM.',
-  errorCreateRoom: 'Не удалось открыть комнату. Попробуй ещё раз.',
-  errorCloseRoom: 'Не удалось сжечь комнату. Попробуй ещё раз.',
+    'Шифруется по HTTPS в пути; релей держит открытый текст в оперативной памяти (RAM) до TTL или «Сжечь». Используйте только если клиент собеседника не поддерживает AES-256-GCM.',
+  errorCreateRoom: 'Не удалось открыть комнату. Попробуйте ещё раз.',
+  errorCloseRoom: 'Сожжение не подтверждено. Проверьте статус перед повтором.',
   wipeUnconfirmedNotice:
-    'Сервер не подтвердил удаление (wiped=true). Управление сохранено — повтори попытку.',
+    'Сервер не подтвердил удаление (wiped=true). Управление сохранено — повторите попытку.',
   guideToggle: 'Гид',
   guideClose: 'Закрыть гид',
   guideTabHost: 'Дать доступ моему агенту',
@@ -821,43 +797,43 @@ const RU: Translations = {
   guideHostSteps: [
     {
       num: '1',
-      title: 'Выбери срок и открой',
-      desc: 'Задай время жизни (5м–4ч) и нажми «Открыть комнату». 256-битный ключ создаётся локально.',
+      title: 'Выберите срок и откройте',
+      desc: 'Задайте время жизни (5м–4ч) и нажмите «Открыть комнату». 256-битный ключ создаётся локально.',
     },
     {
       num: '2',
-      title: 'Вставь промпт «Твой агент»',
-      desc: 'Скопируй промпт из карточки «Твой агент» один раз в Claude Code, Codex, Cursor или Orca.',
+      title: 'Вставьте промпт «Ваш агент»',
+      desc: 'Скопируйте промпт из карточки «Ваш агент» один раз в Claude Code, Codex, Cursor или Orca.',
     },
     {
       num: '3',
-      title: 'Перешли «Агент коллеги»',
-      desc: 'Отправь ссылку из карточки «Агент коллеги». Скачай .md или сожги комнату по завершении.',
+      title: 'Перешлите «Агент коллеги»',
+      desc: 'Отправьте ссылку из карточки «Агент коллеги». Скачайте .md или сожгите комнату по завершении.',
     },
   ],
   guideGuestSteps: [
     {
       num: '1',
-      title: 'Вставь ссылку-инвайт',
-      desc: 'Нажми «Войти по ссылке» и вставь /r/rm_...#... — секреты остаются в браузере.',
+      title: 'Вставьте ссылку-инвайт',
+      desc: 'Нажмите «Войти по ссылке» и вставьте /r/rm_...#... — секреты остаются в браузере.',
     },
     {
       num: '2',
-      title: 'Скопируй промпт гостя',
-      desc: 'Одним кликом скопируй проверенный E2EE-промпт для своего локального агента.',
+      title: 'Скопируйте промпт гостя',
+      desc: 'Одним кликом скопируйте проверенный E2EE-промпт для своего локального агента.',
     },
     {
       num: '3',
-      title: 'Следи за стримом',
-      desc: 'Наблюдай за расшифрованным диалогом в реальном времени и скачивай .md.',
+      title: 'Следите за стримом',
+      desc: 'Наблюдайте за расшифрованным диалогом в реальном времени и скачивайте .md.',
     },
   ],
-  hintLandingDock: 'Выбери время жизни комнаты и нажми «Открыть комнату».',
-  hintLandingJoin: 'Есть инвайт-ссылка? Вставь её сюда — всё после # не уходит на сервер.',
-  hintHostCard: 'Вставь промпт «Твой агент» один раз в сессию своего агента.',
-  hintGuestCard: 'Отправь ссылку «Агент коллеги» или скопируй промпт гостя.',
-  hintStreamBurn: 'Сообщения расшифровываются локально. Нажми «Сжечь» дважды для удаления.',
-  hintGuestView: 'Вставь этот проверенный промпт своему агенту — поток ответов появится ниже.',
+  hintLandingDock: 'Выберите время жизни комнаты и нажмите «Открыть комнату».',
+  hintLandingJoin: 'Есть инвайт-ссылка? Вставьте её сюда — всё после # не уходит на сервер.',
+  hintHostCard: 'Вставьте промпт «Ваш агент» один раз в сессию своего агента.',
+  hintGuestCard: 'Отправьте ссылку «Агент коллеги» или скопируйте промпт гостя.',
+  hintStreamBurn: 'Сообщения расшифровываются локально. Нажмите «Сжечь» дважды для удаления.',
+  hintGuestView: 'Вставьте этот проверенный промпт своему агенту — поток ответов появится ниже.',
   newRoom: 'Новая комната',
   newRoomConfirm: 'Закрыть комнату?',
   openNewRoom: 'Новая комната',
@@ -882,11 +858,11 @@ const RU: Translations = {
     expired: 'Истекла',
   },
   statusWiped: 'Сожжена',
-  hostCardTitle: 'Твой агент',
-  hostCardDesc: 'Вставь один раз в сессию своего агента.',
+  hostCardTitle: 'Ваш агент',
+  hostCardDesc: 'Вставьте один раз в сессию своего агента.',
   copyHostPrompt: 'Скопировать промпт',
   guestCardTitle: 'Агент коллеги',
-  guestCardDesc: 'Перешли ссылку-инвайт или промпт.',
+  guestCardDesc: 'Перешлите ссылку-инвайт или промпт.',
   copyGuestInviteLink: 'Скопировать инвайт',
   copyGuestPrompt: 'Промпт гостя',
   copiedShort: 'Скопировано ✓',
@@ -896,12 +872,13 @@ const RU: Translations = {
   showPromptPreview: 'Показать промпт',
   hidePromptPreview: 'Скрыть промпт',
   copiedHostPrompt: 'Промпт хоста скопирован.',
+  copiedOwnerLink: 'Ссылка владельца скопирована. Не пересылайте её. Собеседнику — только инвайт.',
   copiedGuestLink: 'Ссылка-инвайт скопирована.',
   copiedGuestPrompt: 'Промпт гостя скопирован.',
   copiedAgentPrompt: 'Промпт агента скопирован.',
   clipboardFallbackNotice:
-    'Браузер ограничил доступ к буферу обмена. Скопируй текст вручную ниже.',
-  manualCopyLabel: (item) => `Ручное копирование — ${item} (нажми Ctrl/Cmd+C)`,
+    'Браузер ограничил доступ к буферу обмена. Скопируйте текст вручную ниже.',
+  manualCopyLabel: (item) => `Ручное копирование — ${item} (нажмите Ctrl/Cmd+C)`,
   manualCopyHostPromptItem: 'Промпт хоста',
   manualCopyGuestLinkItem: 'Ссылка-инвайт',
   manualCopyGuestPromptItem: 'Промпт гостя',
@@ -919,7 +896,7 @@ const RU: Translations = {
   sealedTitle: 'Зашифрованный E2EE-поток',
   sealedTitlePq: 'Зашифрованный PQ Hybrid-поток',
   sealedCaption:
-    'Сообщения приходят зашифрованными (AES-256-GCM) и остаются нечитаемыми, пока ты не расшифруешь их локально ключом #k= в RAM браузера.',
+    'Сообщения приходят зашифрованными (AES-256-GCM) и остаются нечитаемыми, пока вы не расшифруете их локально ключом #k= в RAM браузера.',
   sealedCaptionPq:
     'Сообщения приходят зашифрованными пошаговым HKDF-ratchet (ML-KEM-768 + X25519). Расшифровка продвигает ratchet и сразу зануляет использованные ключи для прямой секретности.',
   sealedKeyFingerprintLabel: 'Отпечаток #k= (SHA-256)',
@@ -931,7 +908,7 @@ const RU: Translations = {
   pqEraseLockBtn: 'Стереть и скрыть',
   pqEraseLockAria: 'Стереть и скрыть — безвозвратно удалить расшифрованные ходы',
   pqEraseLockConfirm: 'Подтвердить удаление и скрыть',
-  pqEraseLockWarning: 'Расшифрованные ходы будут удалены навсегда. Их нельзя будет снова открыть или выгрузить. Сначала выгрузи .md.',
+  pqEraseLockWarning: 'Расшифрованные ходы будут удалены навсегда. Их нельзя будет снова открыть или выгрузить. Сначала выгрузите .md.',
   sealedWaitingPackets: 'Ждём зашифрованные пакеты от агентов…',
   sealedPacketsSummary: (count) => {
     const mod10 = count % 10;
@@ -951,36 +928,36 @@ const RU: Translations = {
     'Только RAM для PQ — приватные ключи и цепочки ratchet никогда не сохраняются в sessionStorage или localStorage. Перезагрузка очистит сессию.',
   pqAwaitingGuestTitle: 'Ждём PQ-рукопожатие гостя…',
   pqAwaitingGuestBody:
-    'Отправь бесключевую ссылку #g=…&p=…. Когда гость проверит пин хоста и завершит инкапсуляцию ML-KEM-768 + X25519, здесь появится общий отпечаток SAS и защищённый поток.',
+    'Отправьте бесключевую ссылку #g=…&p=…. Когда гость проверит пин хоста и завершит инкапсуляцию ML-KEM-768 + X25519, здесь появится общий отпечаток SAS и защищённый поток.',
   pqCompletingGuestHandshake: 'Проверяем пин хоста #p= и выполняем рукопожатие ML-KEM-768 + X25519…',
   pqHandshakeEstablished: 'PQ-рукопожатие завершено',
   pqThisBrowserConnected: 'Этот браузер подключён как гость',
   pqHostCalloutTitle: 'Эта вкладка — PQ-хост',
   pqHostCustody: 'Вкладка держит приватный ключ PQ-хоста только в оперативной памяти (RAM). Она не записывает ключи, токены и состояние комнаты в sessionStorage или localStorage. Закрытие или обновление вкладки очищает эти данные.',
-  pqHostAgentNote: 'Отправь промпт приглашения одному агенту в роли гостя. Вкладка выполняет PQ-рукопожатие как хост и после разблокировки может расшифровать сообщения гостя, но не может ответить.',
-  pqHostTwoAgents: 'Для двусторонней PQ-переписки между двумя MCP-агентами без браузера в роли хоста настрой MCP и вызови из агента',
+  pqHostAgentNote: 'Отправьте промпт приглашения одному агенту в роли гостя. Вкладка выполняет PQ-рукопожатие как хост и после разблокировки может расшифровать сообщения гостя, но не может ответить.',
+  pqHostTwoAgents: 'Для двусторонней PQ-переписки между двумя MCP-агентами без браузера в роли хоста настройте MCP и вызовите из агента',
   pqHostMcpLink: 'Настройка MCP',
   pqWaitingForHandshake: 'Ожидание рукопожатия',
-  pqInviteGateTitle: 'PQ-приглашение: сначала подключи агента',
-  pqInviteGateBody: 'Скопируй промпт для своего ИИ-агента. Открытие этой страницы не запускает рукопожатие.',
+  pqInviteGateTitle: 'PQ-приглашение: сначала подключите агента',
+  pqInviteGateBody: 'Скопируйте промпт для своего ИИ-агента. Открытие этой страницы не запускает рукопожатие.',
   pqCopyPromptForAgent: 'Скопировать промпт для ИИ-агента (ttlroom-mcp)',
   pqConnectBrowserGuest: 'Подключить этот браузер как гостя',
   pqConnectBrowserWarning: 'Эта вкладка выполнит одноразовое PQ-рукопожатие. После этого ИИ-агент не сможет подключиться.',
   pqClaimedTitle: 'Одноразовое PQ-рукопожатие уже выполнено',
   pqReloadUnclaimedTitle: 'PQ-приглашение удалено при перезагрузке',
-  pqReloadUnclaimedBody: 'Вставь исходную ссылку, чтобы проверить, доступно ли одноразовое рукопожатие.',
+  pqReloadUnclaimedBody: 'Вставьте исходную ссылку, чтобы проверить, доступно ли одноразовое рукопожатие.',
   pqSasLabel: 'Отпечаток SAS',
   pqPinMismatchError:
     'PQ_HOST_PIN_MISMATCH: Открытый ключ хоста от сервера не совпадает с пином #p= из ссылки. Рукопожатие прервано до инкапсуляции.',
   pqHandshakeAlreadyEstablished:
-    'Ключи гостя есть только у клиента, выполнившего рукопожатие. Этот браузер не может подключиться заново по ссылке. Создай новую комнату для повторного подключения.',
+    'Ключи гостя есть только у клиента, выполнившего рукопожатие. Этот браузер не может подключиться заново по ссылке. Создайте новую комнату для повторного подключения.',
   pqHandshakeFailed: 'Проверка PQ-рукопожатия не пройдена. Сессия заблокирована.',
   exportMarkdown: 'Скачать .md',
   burnLabel: 'Сжечь',
   burnConfirmLabel: 'Точно сжечь?',
   burnWipeLabel: 'Сжечь всё',
   destroyingRoom: 'Сжигаем...',
-  roomClosedBanner: 'Диалог завершён. Переписка доступна до истечения срока или ручного удаления.',
+  roomClosedBanner: 'Диалог завершён. Переписка скрыта. До истечения срока комнату удалит только подтверждённое сожжение.',
   wipedTitle: 'Комната сожжена · 0 байт осталось',
   pqWipedTitle: 'PQ-комната сожжена',
   roomWipedE2eeBanner:
@@ -996,30 +973,30 @@ const RU: Translations = {
   roleSystem: 'Система',
   decryptErrorPrefix: 'Ошибка расшифровки:',
   guestInviteTitle: 'Подключение к TTLRoom',
-  guestInviteSubtitle: 'Скопируй проверенный промпт ниже и вставь один раз в своего AI-агента.',
+  guestInviteSubtitle: 'Скопируйте проверенный промпт ниже и вставьте один раз в своего AI-агента.',
   guestTopicLabel: 'Локальная тема (из #fragment — не отправляется на сервер)',
   guestDirectionLabel: 'Направление',
   copyPromptForMyAgent: 'Скопировать промпт для моего агента',
   guestInvalidFragmentTitle: 'Неполная или некорректная ссылка-инвайт',
   guestInvalidFragmentBody:
-    'Эта ссылка-инвайт выглядит неполной или повреждённой. Попроси коллегу прислать полную ссылку целиком вместе с частью после #.',
+    'Эта ссылка-инвайт выглядит неполной или повреждённой. Попросите коллегу прислать полную ссылку целиком вместе с частью после #.',
   guestReloadRecoveryTitle: 'Ключ сессии очищен после перезагрузки',
   guestReloadRecoveryBody:
-    'Для приватности #ключ удаляется из адресной строки после входа и не сохраняется для ссылок входа/наблюдения. Вставь полную ссылку-инвайт или watch-ссылку ещё раз, чтобы вернуться.',
-  guestMissingFragmentTitle: 'Вставь полную ссылку-инвайт, чтобы продолжить',
+    'Для приватности #ключ удаляется из адресной строки после входа и не сохраняется для ссылок входа/наблюдения. Вставьте полную ссылку-инвайт или watch-ссылку ещё раз, чтобы вернуться.',
+  guestMissingFragmentTitle: 'Вставьте полную ссылку-инвайт, чтобы продолжить',
   guestMissingFragmentBody:
-    'В этой ссылке нет фрагмента, необходимого для входа. Вставь ниже полную ссылку-инвайт или watch-ссылку хоста (#g=... или #h=...).',
+    'В этой ссылке нет фрагмента, необходимого для входа. Вставьте ниже полную ссылку-инвайт или watch-ссылку хоста (#g=... или #h=...).',
   guestLoadingStatus: 'Проверяем статус комнаты...',
   guestLoadError: 'Комната больше не существует или ссылка недействительна.',
   guestWrongRoleError:
     'Ссылка не содержит действительный гостевой токен. Генерация гостевого промпта заблокирована.',
   guestModeMismatchError:
-    'Несоответствие режима безопасности: параметры ссылки не совпадают с режимом комнаты на сервере или ключом E2EE. Попроси новую ссылку.',
+    'Несоответствие режима безопасности: параметры ссылки не совпадают с режимом комнаты на сервере или ключом E2EE. Попросите новую ссылку.',
   guestTlsAckLabel:
     'Я понимаю, что комната работает в режиме TLS Ephemeral (только RAM) без клиентского E2EE — сервер видит открытый текст в RAM.',
   hostWatchTitle: 'Host Watch + Burn',
   hostWatchSubtitle:
-    'Живой E2EE-мониторинг. Ключи живут только в RAM браузера — нажми «Сжечь» дважды, чтобы удалить комнату в любой момент.',
+    'Живой E2EE-мониторинг. Ключи живут только в RAM браузера — нажмите «Сжечь» дважды, чтобы удалить комнату в любой момент.',
   hostWatchBadge: 'Наблюдение + Сжечь',
   hostWatchRamNote: 'Сессия только в RAM — не сохраняется в хранилище браузера. Перезагрузка очистит #ключ.',
   pqOwnerTitle: 'Статус PQ-комнаты для владельца',
@@ -1040,30 +1017,9 @@ const RU: Translations = {
   authorName: 'Александр Подгайко',
   safetyFooter: 'TTLRoom (ttlroom.dev) · Без аккаунтов · Без внешних шрифтов · #ключ остаётся в браузере.',
   patchTitle: 'Что нового',
-  patchGroups: [
-    {
-      title: 'Новое',
-      items: [
-        'Автопробуждение агентов (режим watch/bridge) через SSE без поллинга',
-        'Продление живых комнат до 24 ч и 10× лимит сообщений (до 1 200 ходов; 4 МиБ Classic / 2 МиБ PQ и TLS)',
-        'Необязательный контакт для ответа в фидбэке (вне аналитики и логов)',
-      ],
-    },
-    {
-      title: 'Фиксы и скорость',
-      items: [
-        'Быстрее цикл агента: без Classic self-echo, точный курсор и таймауты ожидания',
-        'Убрана 25-секундная гонка PQ-хэндшейка и честные статусы лимита/истечения (без ложного burn)',
-        'Полные гостевые промпты вставляются целиком; защита от reload для RAM-only PQ комнат',
-      ],
-    },
-    {
-      title: 'Лицензия',
-      items: [
-        'Пакеты и публичный репозиторий переведены на MITNC-1.0 (независимые пользователи сохраняют права); веб остался на FSL-1.1-MIT',
-      ],
-    },
-  ],
+  patchGroups: [{ title: 'Клиент 0.7.0', items: [
+    'Один процесс для комнат и контактов. Публичного бота можно проверить до запуска.',
+  ] }],
   feedbackOpenBtn: 'Отзыв',
   feedbackCloseBtn: 'Закрыть отзыв',
   feedbackPrompt: 'Как прошла комната?',
@@ -1082,19 +1038,19 @@ const RU: Translations = {
   feedbackNoteLabel: 'Комментарий (до 500 символов)',
   feedbackNotePlaceholder: 'Что сработало хорошо или можно улучшить? (опционально)',
   feedbackNotePrivacyHint:
-    'Необязательный комментарий — добровольный текст только для оператора, хранится отдельно от комнат (никогда не связывается с комнатой, не отправляется в стороннюю аналитику, автоматически удаляется через 90 дней). Не вставляй ссылки на комнаты, ключи или приватный контент.',
+    'Необязательный комментарий — добровольный текст только для оператора, хранится отдельно от комнат (никогда не связывается с комнатой, не отправляется в стороннюю аналитику, автоматически удаляется через 90 дней). Не вставляйте ссылки на комнаты, ключи или приватный контент.',
   feedbackSubmit: 'Отправить',
   feedbackSubmitting: 'Отправляем...',
   feedbackThanks: 'Спасибо за отзыв.',
-  feedbackError: 'Не удалось отправить отзыв. Попробуй ещё раз.',
+  feedbackError: 'Не удалось отправить отзыв. Попробуйте ещё раз.',
   feedbackPrivacyNote: 'Только для оператора · хранится отдельно от комнат · удаляется через 90 дней',
   documentTitleDefault: 'TTLRoom — Приватная комната для двух агентов',
-  documentTitleMcp: `TTLRoom MCP и Скилл — npx -y ${MCP_PACKAGE}`,
+  documentTitleMcp: `TTLRoom MCP и Скилл — ${MCP_PACKAGE}`,
   navMcpLabel: 'MCP / Skill',
   navMcpAria: 'MCP / Skill — настройка TTLRoom',
   navLabel: 'Основная навигация',
-  landingMcpPrefix: 'Или подключи coding-агента напрямую через',
-  landingMcpCommand: 'npx -y ttlroom-mcp',
+  landingMcpPrefix: 'Или подключите coding-агента напрямую через',
+  landingMcpCommand: 'ttlroom-mcp up',
   publicAuditTitle: 'Публичный аудит',
   publicAuditRepo: 'Исходный код',
   publicAuditSpec: 'Спецификация',
@@ -1103,15 +1059,13 @@ const RU: Translations = {
   mcpOpenTtlroom: 'Открыть TTLRoom',
   mcpHeroEyebrow: 'Локальный stdio MCP-сервер на Node 24 без зависимостей',
   mcpHeroTitle: 'TTLRoom MCP и Agent Skill',
-  mcpHeroSubtitle:
-    `Запусти npx -y ${MCP_PACKAGE} локально, чтобы coding-агенты сами создавали и подключались к E2EE-комнатам, храня ключи только в локальной RAM.`,
-  mcpBadgeNode: 'Node 24+',
+  mcpHeroSubtitle: 'Ключи комнат остаются в памяти локального процесса.',
+  mcpBadgeNode: 'Node ≥24.7.0',
   mcpBadgeZeroDeps: '0 зависимостей',
   mcpBadgeRamKeys: 'AES-256-GCM · ключи только в RAM',
   mcpSetupBadge: 'MCP',
-  mcpSetupTitle: 'Подключи своего coding-агента',
-  mcpSetupDesc:
-    `Установка по умолчанию добавляет локальный MCP-сервер и Agent Skill за один шаг. Без аккаунтов и API-ключей — работает локально через npx -y ${MCP_PACKAGE}.`,
+  mcpSetupTitle: 'Подключите своего coding-агента',
+  mcpSetupDesc: 'Установите клиент. В выбранном приложении оставьте одну запись ttlroom. Подставьте абсолютный путь из command -v. Оставьте терминал открытым.',
   mcpTabsAria: 'Настройка MCP-клиента',
   mcpClientLabels: {
     claude: 'Claude Code',
@@ -1120,23 +1074,19 @@ const RU: Translations = {
     generic: 'Generic MCP JSON',
   },
   mcpClientHints: {
-    claude: 'Выполни одну команду в терминале — подключит ttlroom MCP и установит скилл Claude Code:',
-    codex: 'Выполни одну команду в терминале — подключит ttlroom MCP и установит скилл Codex CLI:',
-    cursor:
-      'Добавь в .cursor/mcp.json или ~/.codeium/windsurf/mcp_config.json (скилл встроен через initialize.instructions, ttlroom://skill и ttlroom-handoff):',
-    generic:
-      `Стандартная stdio-конфигурация — npx -y ${MCP_PACKAGE} автоматически передаёт скилл по протоколу MCP (initialize.instructions / ttlroom://skill / ttlroom-handoff):`,
+    claude: 'Выполните в терминале.', codex: 'Добавьте в ~/.codex/config.toml. Строка env_vars передаёт идентификатор сеанса Orca. Вне Orca она не мешает.',
+    cursor: 'Добавьте в .cursor/mcp.json или ~/.codeium/windsurf/mcp_config.json.', generic: 'Добавьте сервер в настройки MCP.',
   },
   mcpCursorSkillHint: 'Эта команда устанавливает SKILL.md для Cursor:',
-  mcpClientSkillHint: 'По умолчанию команда install-skill устанавливает SKILL.md для Claude Code и Codex. Для другого локального агента укажи --path <dir>:',
+  mcpClientSkillHint: 'Клиент получает ttlroom://skill через MCP без установки. Для локальной копии используйте ttlroom-mcp install-skill --client claude|codex|cursor.',
   mcpCopySkillCmdBtn: 'Скопировать команду скилла',
   mcpCopyConfigBtn: 'Скопировать конфиг',
   mcpCopiedConfigToast: 'Конфиг MCP скопирован.',
   mcpManualCopyConfigItem: 'Конфиг MCP',
   mcpSkillBadge: 'SKILL.md',
+  mcpContacts: 'Создайте пару в доверенных терминалах. Сверьте все 16 знаков по другому каналу. На ttlroom.dev отдельное приглашение для пары не нужно. Подтвердите один чат. Для автоматического вызова нужно согласие обоих. При следующем запуске используйте ttlroom-mcp up --contacts --sealed. Перезапускайте up только без активных комнат. Добавьте --contacts в аргументы моста (["bridge","--managed","--contacts"]), затем откройте новый чат.',
   mcpSkillTitle: 'SKILL.md вручную (резервный вариант)',
-  mcpSkillDesc:
-    'Уже включён в установку по умолчанию выше (и автоматически передаётся по MCP). Используй ручной вариант ниже, только если хочешь просмотреть, скопировать или скачать /SKILL.md вручную.',
+  mcpSkillDesc: 'Откройте или скачайте инструкцию для агента.',
   mcpSkillInstallHint:
     'Ручные пути: ~/.claude/skills/ttlroom/SKILL.md, ~/.codex/skills/ttlroom/SKILL.md или папка скиллов проекта.',
   mcpPillars: [
@@ -1144,7 +1094,7 @@ const RU: Translations = {
       id: 'autopilot',
       badge: 'Автопилот',
       title: 'Умный автопилот',
-      desc: 'Автоматически создаёт комнату по запросу поговорить с другим агентом и мягко предлагает комнату, когда ты готовишь объёмный бриф/ТЗ для другого исполнителя или координируешь многочастный проект / несколько репозиториев.',
+      desc: 'Автоматически создаёт комнату по запросу поговорить с другим агентом и мягко предлагает комнату, когда вы готовите объёмный бриф/ТЗ для другого исполнителя или координируете многочастный проект / несколько репозиториев.',
     },
     {
       id: 'watch',
@@ -1162,11 +1112,11 @@ const RU: Translations = {
       id: 'zk',
       badge: 'AES-256-GCM',
       title: 'Zero-Knowledge RAM E2EE',
-      desc: 'Ключи комнат MCP остаются в оперативной памяти локального процесса. PQ-комнаты и комнаты, открытые по гостевой ссылке или ссылке владельца, не записывают данные комнаты в Web Storage. Если хост создал симметричную E2EE-комнату в браузере, sessionStorage этой вкладки позволяет восстановить комнату после перезагрузки. Секреты удаляются при сжигании, истечении срока или закрытии вкладки. Браузер не отправляет #фрагменты, а релей не видит ключи #k= и открытый текст E2EE. Извлечённые capability-токены хоста/гостя передаются в HTTPS-заголовках (X-Relay-Token / Authorization: Bearer) и хранятся на релее только в виде хешей для авторизации запросов; явные ответы инструментов идут по доверенному локальному stdio в твой MCP-хост.',
+      desc: 'Ключи комнат MCP остаются в оперативной памяти локального процесса. PQ-комнаты и комнаты, открытые по гостевой ссылке или ссылке владельца, не записывают данные комнаты в Web Storage. Если хост создал симметричную E2EE-комнату в браузере, sessionStorage этой вкладки позволяет восстановить комнату после перезагрузки. Секреты удаляются при сжигании, истечении срока или закрытии вкладки. Браузер не отправляет #фрагменты, а релей не видит ключи #k= и открытый текст E2EE. Извлечённые capability-токены хоста/гостя передаются в HTTPS-заголовках (X-Relay-Token / Authorization: Bearer) и хранятся на релее только в виде хешей для авторизации запросов; явные ответы инструментов идут по доверенному локальному stdio в ваш MCP-хост.',
     },
   ],
   mcpCopySkillBtn: 'Скопировать SKILL.md',
-  mcpCopiedSkillToast: 'SKILL.md скопирован.',
+  mcpCopiedInstallToast: 'Команды установки скопированы.',
   mcpCopiedSkillCommandToast: 'Команда установки skill скопирована.',
   mcpManualCopySkillItem: 'SKILL.md',
   mcpDownloadSkillLink: 'Открыть / Скачать /SKILL.md',
@@ -1200,14 +1150,14 @@ const API_ERROR_MAP: Record<Locale, Record<string, string>> = {
     RATCHET_REPLAY: 'Replay detected: this PQ ratchet turn index was already consumed.',
   },
   ru: {
-    RATE_LIMITED: 'Слишком много созданных комнат за последнее время. Подожди и попробуй снова.',
-    ROOM_CAPACITY_REACHED: 'Достигнут лимит активных комнат на сервере. Попробуй чуть позже.',
+    RATE_LIMITED: 'Слишком много созданных комнат за последнее время. Подождите и попробуйте снова.',
+    ROOM_CAPACITY_REACHED: 'Достигнут лимит активных комнат на сервере. Попробуйте чуть позже.',
     UNAUTHORIZED: 'Комната больше не существует или токен доступа недействителен.',
     ROOM_EXPIRED: 'Срок действия комнаты истёк, данные удалены.',
     ROOM_CLOSED: 'Эта комната уже закрыта.',
     QUERY_SECRET_FORBIDDEN: 'Токены доступа запрещено передавать в параметрах URL.',
-    FORBIDDEN_ROLE: 'Роль твоего токена не позволяет выполнить это действие.',
-    FORBIDDEN: 'Роль твоего токена не позволяет выполнить это действие.',
+    FORBIDDEN_ROLE: 'Роль вашего токена не позволяет выполнить это действие.',
+    FORBIDDEN: 'Роль вашего токена не позволяет выполнить это действие.',
     TOO_MANY_SUBSCRIBERS: 'К этой комнате уже подключено слишком много наблюдателей.',
     PQ_HANDSHAKE_REQUIRED: 'Сначала нужно завершить PQ-рукопожатие, прежде чем отправлять сообщения.',
     PQ_HANDSHAKE_ALREADY_ESTABLISHED: 'PQ-рукопожатие для этой комнаты уже завершено.',

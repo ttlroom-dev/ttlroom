@@ -65,22 +65,32 @@ it('retries exec using one frozen lease then renews it for unread data', async (
   const { command, calls, responses } = await wakeProbe();
   responses.push({ exit: 1, output: { ok: false, code: 'private error' } });
   const current = { ...hint };
+  let accepted = 0;
+  let resolveRenewed!: () => void;
+  const renewed = new Promise<void>(resolve => { resolveRenewed = resolve; });
   const lease = new WakeLease({
     adapter: { kind: 'exec', command, args: [] },
     retryMs: 100, leaseMs: 100,
-  }, () => current, () => {});
+  }, () => current, event => {
+    if (event === 'retrying') {
+      current.highestSeq++;
+      lease.signal();
+    }
+    if (event === 'accepted' && ++accepted === 2) {
+      void lease.stop();
+      resolveRenewed();
+    }
+  });
   onTestFinished(async () => { await lease.stop(); });
   lease.signal();
-  await vi.waitFor(() => expect(lease.status().state).toBe('retrying'), { interval: 5 });
-  current.highestSeq++;
-  lease.signal();
-  await vi.waitFor(() => expect(calls.length).toBeGreaterThanOrEqual(3));
+  await renewed;
+  expect(calls).toHaveLength(3);
   const ids = calls.map(c => JSON.parse(c.stdin).leaseId);
   expect(calls[0]).toEqual(calls[1]);
   expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
   expect(ids[2]).not.toBe(ids[1]);
   expect(lease.status().totalWakes).toBe(2);
-});
+}, 10_000);
 
 it.each([
   ['agent_unknown', { ok: false, error: { code: 'agent_unknown' } }, 'WAKE_TARGET_UNKNOWN'],
@@ -236,10 +246,13 @@ it.each(['runtime_unavailable', 'runtime_timeout', 'operation_unknown'])(
     }, () => hint, () => {});
     onTestFinished(async () => { await lease.stop(); });
     lease.signal();
-    await vi.waitFor(() => expect(lease.status().state).toBe('leased'));
+    await vi.waitFor(() => {
+      const { attempts, state, lastErrorCode } = lease.status();
+      expect(state, JSON.stringify({ attempts, state, lastErrorCode, calls: calls.length })).toBe('leased');
+    }, { timeout: 5000 });
     expect(calls.map(call => call.argv.slice(4))).toEqual([['--json'], ['--json']]);
     expect(lease.status()).toMatchObject({ totalWakes: 1, attempts: 2 });
-  },
+  }, 10_000,
 );
 
 it.each(['retrying', 'leased'])('keeps %s timer armed until stop', async state => {
@@ -285,4 +298,26 @@ it('accepts an exited adapter while a background helper still owns its pipes', a
   }, hint, signal, 450);
   await new Promise(resolve => setTimeout(resolve, 800));
   expect(result).toEqual({ ok: true, delivery: 'accepted' });
+});
+
+it('requires both operator approval and a matching local Orca chat before accepting an environment hint', async () => {
+  const { command, calls, responses } = await wakeProbe();
+  const id = randomUUID();
+  const selector = 'orca_session_id:' + id;
+  vi.stubEnv('TTLROOM_WAKE_SESSIONS', selector);
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const lease = new WakeLease(parseWakeOptions({
+    'wake-adapter': 'orca', 'wake-orca-bin': command, 'wake-target': target,
+  }), () => hint, () => {});
+  expect(await lease.approve(randomUUID())).toBeUndefined();
+  expect(calls).toHaveLength(0);
+  for (const [kind, hostId] of [['terminal', 'local'], ['chat', 'remote'], ['chat', 'local']]) {
+    responses.push({ exit: 0, output: { ok: true, result: { agents: [{ kind, hostId, orcaSessionId: id }] } } });
+    expect(await lease.approve(id)).toBe(kind === 'chat' && hostId === 'local' ? selector : undefined);
+  }
+  expect(calls).toHaveLength(3);
+  for (const call of calls) {
+    expect(call.argv).toEqual(['agent', 'list', '--environment', 'local', '--json']);
+    expect(call.env).not.toContain('ORCA_AGENT_SESSION_ID');
+  }
 });

@@ -4,17 +4,15 @@ import { createServer, type Socket } from 'node:net';
 import { IpcError, lockStartup, prepareSocket, publish, serve, type Endpoint, type Request } from './ipc.js';
 import { TTLRoomToolExecutor, type ToolResult } from './tools.js';
 import { RoomWatcher, type WatchOptions } from './watcher.js';
-import type { RoomSession } from './types.js';
-
-const missing = {
-  ok: false, error: 'SESSION_NOT_FOUND',
-  message: 'No matching session. Established PQ sessions cannot recover after owner restart. Create a fresh room.',
-};
+import { MCP_SERVER_VERSION, missingSession, type RoomSession } from './types.js';
 
 export async function watch(
   ep: Endpoint, strictCustody = false, executor = new TTLRoomToolExecutor(), options: WatchOptions = {},
+  factory?: (executor: TTLRoomToolExecutor, generation: string) => import('./contacts.js').ContactManager,
 ) {
+  const missing = missingSession('bridge', strictCustody);
   const generation = randomUUID();
+  const owner = { executor, generation, profile: ep.profile, contacts: factory?.(executor, generation) };
   const key = ep.inherited ?? randomBytes(32);
   const exportKey = strictCustody ? randomBytes(32) : undefined;
   const { sessionStore } = executor;
@@ -33,14 +31,51 @@ export async function watch(
   }
 
   async function dispatch(req: Request): Promise<ToolResult> {
+    const { contacts } = owner;
+    if (stopping) throw new IpcError('WATCH_DAEMON_UNAVAILABLE');
+    if (req.method === 'call' && req.name === 'ttlroom_send' && req.args?.kind === 'done' &&
+        req.args.user_confirmed !== true && req.args.sessionHandle !== undefined)
+      return executor.execute(req.name, { ...req.args, roomId: undefined });
+    if (req.method === 'call' && req.contacts && options.contactsAllowed?.() === false)
+      return { ok: false, error: 'CONTACT_RESTRICTED' };
+    if (req.method === 'call' && req.name === 'contact-idle' && !contacts) return { ok: true };
+    if (contacts && req.method !== 'call') {
+      // Import has no bridge identity to bind to a grant.
+      if (req.method === 'import' && (contacts.hasTaintedBridge() ||
+          sessionStore.isContact(req.args.roomId, req.args.sessionHandle) || sessionStore.isContact(req.args.sessionId))) return missing;
+      const { roomId, sessionId, handle, sessionHandle } = req as Record<string, unknown>;
+      if (sessionStore.isContact(roomId, handle) || sessionStore.isContact(sessionId, sessionHandle)) return missing;
+    }
+    if (req.method === 'call' && ['ttlroom_contacts', 'ttlroom_ring', 'authorize-local'].includes(req.name) &&
+        (!contacts || !req.contacts))
+      return { ok: false, error: 'CONTACT_RESTRICTED' };
+    if (req.method === 'call' && contacts) {
+      if (!req.contacts || typeof req.bridgeId !== 'string') {
+        if (
+          req.name === 'ttlroom_ring' ||
+          req.name === 'ttlroom_contacts' ||
+          sessionStore.isContact(req.args.roomId ?? req.args.sessionId, req.args.sessionHandle) ||
+          sessionStore.isContact(req.args.sessionId)
+        )
+          return missing;
+      } else {
+        const result = await contacts.dispatch(req.bridgeId, req.name, req.args, () => execute(req));
+        return result.error === 'SESSION_NOT_FOUND' && result.httpStatus === undefined ? { ...result, ...missing } : result;
+      }
+    }
+    return execute(req);
+  }
+  async function execute(req: Request): Promise<ToolResult> {
+    const { contacts } = owner;
     if (stopping) throw new IpcError('WATCH_DAEMON_UNAVAILABLE');
     switch (req.method) {
       case 'status':
       case 'drain':
       case 'ack': {
         if (req.method === 'status' && req.handle === undefined && req.roomId === undefined) {
-          const rooms = [...sessionStore.watchers()].map(watcher => watcher.status());
-          return { ok: true, profile: ep.profile, generation, sessions: rooms.length, strictCustody, rooms };
+          const rooms = [...sessionStore.watchers()].map(watcher => watcher.status())
+            .filter(room => !contacts || !sessionStore.isContact(undefined, room.sessionHandle));
+          return { ok: true, profile: ep.profile, generation, version: MCP_SERVER_VERSION, listenerStatus: contacts?.listenerStatus, sessions: rooms.length, strictCustody, rooms };
         }
         if (req.handle !== undefined && typeof req.handle !== 'string') throw new IpcError('INVALID_ARGUMENT');
         const session = typeof req.handle === 'string' ? sessionStore.resolveHandle(req.handle)
@@ -51,7 +86,7 @@ export async function watch(
           if (req.method === 'drain' || end?.reason === 'RELAY_ACCESS_LOST') return end ?? missing;
         }
         if (!watcher || (req.roomId !== undefined && req.roomId !== session?.roomId)) return missing;
-        if (req.method === 'status') return { ok: true, profile: ep.profile, generation, ...watcher.status() };
+        if (req.method === 'status') return { ok: true, profile: ep.profile, generation, version: MCP_SERVER_VERSION, ...watcher.status() };
         if (req.method === 'ack') return watcher.ack(req.batchId);
         return watcher.drain(req.ackBatchId);
       }
@@ -78,20 +113,28 @@ export async function watch(
     const joining = name === 'ttlroom_join';
     const creating = name === 'ttlroom_create';
     let args = joining ? { ...req.args, fetchExisting: false } : req.args;
-    if (name === 'ttlroom_wait' && args.sessionHandle !== undefined) {
+    if (args.wakeTarget !== undefined || (args.claimWake !== undefined &&
+        (name !== 'ttlroom_wait' || typeof args.claimWake !== 'boolean')) ||
+        (['ttlroom_wait', 'ttlroom_send'].includes(name) && args.sessionId !== undefined))
+      throw new IpcError('INVALID_ARGUMENT');
+    if ((name === 'ttlroom_wait' || name === 'ttlroom_send') && args.sessionHandle !== undefined) {
       if (typeof args.sessionHandle !== 'string' || args.roomId !== undefined) throw new IpcError('INVALID_ARGUMENT');
       const session = sessionStore.resolveHandle(args.sessionHandle);
       if (!session) return sessionStore.watcherResult(undefined, args.sessionHandle) ?? missing;
       args = { ...args, roomId: session.roomId };
     }
-    const result = await executor.execute(name, args, { importing, waitSignal: waits.signal });
+    const bridgeId = req.method === 'call' ? req.bridgeId : undefined;
+    const result = await executor.execute(name, args, {
+      importing, waitSignal: waits.signal, bridgeId, generation,
+      sessionHint: req.method === 'call' ? req.sessionHint : undefined,
+    });
     if (stopping) {
       // Until the drain ends, queued sends and burns still need their keys.
       if (drained) sessionStore.zeroAll();
       throw new IpcError('WATCH_DAEMON_UNAVAILABLE');
     }
     if (!result.ok) {
-      if (!joining && !creating && result.error === 'ROOM_NOT_FOUND' && result.httpStatus === undefined) return missing;
+      if (!joining && !creating && ['ROOM_NOT_FOUND', 'SESSION_NOT_FOUND'].includes(String(result.error)) && result.httpStatus === undefined) return missing;
       return importing ? { ok: false, error: result.error, httpStatus: result.httpStatus } : result;
     }
     if (!creating && !joining) return result;
@@ -135,7 +178,9 @@ export async function watch(
 
   const server = createServer(socket => {
     if (stopping || clients.size >= 32 || active.size >= 32) {
-      socket.destroy();
+      socket.on('error', () => socket.destroy());
+      socket.end(JSON.stringify({ error: 'WATCH_BUSY' }) + '\n');
+      socket.setTimeout(1000, () => socket.destroy());
       return;
     }
     clients.add(socket);
@@ -166,10 +211,12 @@ export async function watch(
     unlock();
   }
 
+  owner.contacts?.start();
   options.log?.({ event: 'watch_started', profile: ep.profile, generation });
-  return async function stop() {
+  return Object.assign(async function stop() {
     if (stopping) return;
     stopping = true;
+    owner.contacts?.stop();
     // Node unlinks the Unix socket on close. Retire credentials before releasing the name.
     try {
       for (const remove of cleanup) remove();
@@ -189,5 +236,5 @@ export async function watch(
       sessionStore.zeroAll();
       options.log?.({ event: 'watch_stopped', profile: ep.profile, generation });
     }
-  };
+  }, { owner });
 }

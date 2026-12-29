@@ -700,3 +700,94 @@ it('stops before a 96 KiB boundary and resumes at the first undelivered Classic 
   expect(second.fromSeq).toBe(6);
   expect(second.toSeq).toBe(8);
 });
+
+it('re-signals a stalled unacknowledged batch only after approval and preserves the wake budget', async () => {
+  const { wakeProbe } = await import('./ownerFixture');
+  const { command, calls, responses } = await wakeProbe();
+  responses.push({ exit: 1, output: { error: { code: 'agent_unknown' } } });
+  const target = 'orca_session_id:00000000-0000-4000-8000-000000000002';
+  const { watcher, wire, history, emit, executor } = harness({
+    adapter: { kind: 'orca', command, target: target.replace(/2$/, '1') },
+    approveTarget: async selector => selector === target, maxWakes: 2,
+  });
+  history.push(wire(1));
+  emit('message', { message: history[0] });
+  await vi.waitFor(() => expect(watcher.status().wake.lastErrorCode).toBe('WAKE_TARGET_UNKNOWN'));
+  const old = await watcher.drain();
+  expect(watcher.status().wake.state).toBe('stalled');
+  const context = { generation: 'fresh', bridgeId: 'B', sessionHint: target };
+  expect(await watcher.claim({ ...context, sessionHint: 'untrusted' })).toMatchObject({ wake: 'no_target' });
+  expect(await watcher.claim({ ...context, generation: 'stale' })).toMatchObject({ error: 'GENERATION_MISMATCH' });
+  expect(watcher.status().wake.totalWakes).toBe(1);
+  const fresh = await executor.execute('ttlroom_wait', { roomId, claimWake: true }, context);
+  expect(fresh).toMatchObject({ wakeClaimed: true, batchId: old.batchId, redelivered: true });
+  await vi.waitFor(() => expect(calls[1]?.argv[2]).toBe(target));
+  expect(watcher.status().wake.totalWakes).toBe(2);
+  expect(watcher.status().wake.lastErrorCode).toBeUndefined();
+  await watcher.ack(String(fresh.batchId));
+  history.push(wire(2));
+  emit('message', { message: history[1] });
+  await vi.waitFor(() => expect(watcher.status().wake.state).toBe('budget_exhausted'));
+  expect(calls).toHaveLength(2);
+});
+
+it('rejects a claim when closure wins during target verification', async () => {
+  let confirm!: (approved: boolean) => void;
+  const { watcher } = harness({
+    adapter: { kind: 'orca', command: '/bin/false', target: 'old' },
+    approveTarget: () => new Promise(resolve => { confirm = resolve; }),
+  });
+  const pending = watcher.claim({ generation: 'fresh', bridgeId: 'B', sessionHint: '00000000-0000-4000-8000-000000000002' });
+  watcher.closedByPost();
+  confirm(true);
+  expect((await pending).ok).toBe(false);
+  expect(watcher.permits('A')).toBe(true);
+});
+
+it('leaves the original target intact after a passive read and a refused claim', async () => {
+  const { wakeProbe } = await import('./ownerFixture');
+  const { command, calls } = await wakeProbe();
+  const target = 'orca_session_id:00000000-0000-4000-8000-000000000001';
+  const approveTarget = vi.fn(async () => false);
+  const { wire, history, emit, executor } = harness({ adapter: { kind: 'orca', command, target }, approveTarget });
+  const context = { generation: 'fresh', bridgeId: 'B', sessionHint: target.replace(/1$/, '2') };
+  const passive = executor.execute('ttlroom_wait', { roomId, waitSeconds: 1 }, context);
+  history.push(wire(1));
+  const first = await passive;
+  expect(first.untrustedMessages).toMatchObject([{ seq: 1 }]);
+  expect(approveTarget).not.toHaveBeenCalled();
+  expect(await executor.execute('ttlroom_wait', { roomId, claimWake: true }, context)).toMatchObject({ wake: 'no_target' });
+  expect(approveTarget).toHaveBeenCalledOnce();
+  const receipt = await executor.execute('ttlroom_wait', { roomId, waitSeconds: 1, ackBatchId: first.batchId }, context);
+  expect(receipt.timedOut).toBe(true);
+  history.push(wire(2));
+  emit('message', { message: history[1] });
+  await vi.waitFor(() => expect(calls[0]?.argv[2]).toBe(target));
+});
+
+it.each([450, 950])('renews the claimed bridge lease when turn two arrives after %i ms', async delay => {
+  const { wakeProbe } = await import('./ownerFixture');
+  const { command, calls } = await wakeProbe();
+  const target = 'orca_session_id:00000000-0000-4000-8000-000000000002';
+  const { watcher, wire, history, emit, executor } = harness({
+    adapter: { kind: 'orca', command, target: target.replace(/2$/, '1') },
+    approveTarget: async selector => selector === target, leaseMs: 800,
+  });
+  history.push(wire(1));
+  emit('message', { message: history[0] });
+  await vi.waitFor(() => expect(watcher.status().wake.state).toBe('leased'));
+  const first = await watcher.drain();
+  const context = { generation: 'fresh', bridgeId: 'B', sessionHint: target };
+  const claimed = await executor.execute('ttlroom_wait', { roomId, claimWake: true }, context);
+  expect(claimed).toMatchObject({ redelivered: true, batchId: first.batchId, wakeClaimed: true });
+  await vi.waitFor(() => expect(watcher.status().wake.state).toBe('leased'));
+  const next = executor.execute('ttlroom_wait', { roomId, ackBatchId: claimed.batchId, waitSeconds: 3 }, context);
+  await new Promise(resolve => setTimeout(resolve, delay));
+  history.push(wire(2));
+  emit('message', { message: history[1] });
+  const second = await next;
+  expect(second.untrustedMessages).toMatchObject([{ seq: 2 }]);
+  await new Promise(resolve => setTimeout(resolve, 450));
+  expect(calls).toHaveLength(2);
+  await vi.waitFor(() => expect(calls[2]?.argv[2]).toBe(target), { timeout: 1500 });
+});

@@ -1,7 +1,8 @@
+import { credential } from './credentialPatterns.js';
 import { scanOutboundDlp } from './dlp.js';
 
 export function publicSecret(...inputs: string[]): boolean {
-  return inputs.some(text => /ttlh_|[#&](?:g|k|h|p)=[A-Za-z0-9_-]{43}/.test(text)) ||
+  return inputs.some(text => credential(text) || /ttlh_|[#&](?:g|k|h|p)=[A-Za-z0-9_-]{43}/.test(text)) ||
     scanOutboundDlp(...inputs).blocked;
 }
 

@@ -372,8 +372,9 @@ export function buildGuestInviteUrl(
   roomId: string,
   guestToken: string,
   keyB64Url: string,
+  direction: import('./types.js').RoomDirection = 'discuss',
 ): string {
-  return `${origin}/r/${encodeURIComponent(roomId)}#g=${encodeURIComponent(guestToken)}&k=${encodeURIComponent(keyB64Url)}&m=e2ee&d=discuss`;
+  return `${origin}/r/${encodeURIComponent(roomId)}#g=${encodeURIComponent(guestToken)}&k=${encodeURIComponent(keyB64Url)}&m=e2ee&d=${direction}`;
 }
 
 /**

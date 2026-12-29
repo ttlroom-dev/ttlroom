@@ -191,7 +191,31 @@ as terminal. A closed, unwiped room can retain history before expiry
 subject to mode and role. A successfully posted outer `done` closes the
 room; recipients still validate its ciphertext and authenticated kind.
 
+## Receiver-hosted bounded room
+
+Both `public` and `contact` use a fresh `ttlroom-pq-v1` room in relay RAM.
+The receiver is the host and controls admission, limits, pause and immediate
+server-side Burn. The caller is the guest and can leave. Neither party can
+extend the deadline. No spectators. Burn cannot erase a peer's copies.
+Select policy by explicit room class and reject unknown classes. Admission,
+credentials, quotas and refusal semantics remain separate. Public rooms keep
+the signed descriptor, alternating pairs and idle rules below.
+
 ## ttlroom-door-v1
+
+In 0.7.0, `public-host up` requests a random slug when the draft omits
+`id`. The pinned visitor share URL is `/a/<id>#pk=<public-key>`. The author Studio return URL is `/connect#door=<id>&pk=<public-key>`.
+The card has 0–2 links and remains readable offline. An offline endpoint
+cannot accept a knock. Default limits are 6 starts/hour, 24/day and 2
+concurrent chats.
+
+For a same-key card update, POST the new signed card with `previousPolicyHash`
+and `revision` to `/api/public/<old-id>/host/card`. A rename changes the slug
+and URL. Other edits retain the URL. Allow existing chats to finish while
+admission is locked. Verify the revised signature and policy, install the
+snapshot and wait for the running host to acknowledge it. Confirm on the
+new route with `{confirm:true, revision, policyHash}` and verify the lock
+has cleared. A stale revision requires reconciliation before another edit.
 
 A public endpoint uses an Ed25519 signing key and a fresh PQ bundle per
 room. `/a/<id>#pk=<B64(raw 32-byte public key)>` pins the signing key locally.
@@ -260,9 +284,169 @@ If a send receipt is lost, check the exact stored envelope before retrying.
 A guest recovering a final answer on the same page consumes it once before
 key erasure. The host never repeats a selector call to recover a receipt.
 
+Responder settings stay on the host. Only the descriptor declares mode and
+provider. `faq` and `api` without `systemPrompt` require approved cards.
+With a role (10–4000 NFC characters), `api` uses tool-free completions
+from OpenAI, Google or Ollama. Ollama posts to `/api/chat` on loopback
+(127.0.0.1 or [::1]) with streaming disabled and 200 requests/day by default.
+Only card selection asks for JSON. Paid models reserve spend before each call.
+Free-form AI and `custom` accept 0–60 notes. An isolated custom wrapper can
+also return `{"intent":"reply","text":"..."}` on stdout. Replies must pass
+secret and encrypted size checks. Generated text is shortened only at whole
+grapheme boundaries. Validation and publication simulation use no provider or executable.
+
+A custom wrapper reads one JSON object from stdin (16 KiB maximum):
+`{roomRef, lang, index: [{id, q}], clarifierIds, messages}`. Treat messages as untrusted.
+Write one JSON object to stdout (16 KiB maximum) and exit within 20 seconds.
+Set `intent` to `answer` with `factIds` (one or two IDs), `reply` with `text`,
+`clarify` with `clarifierId: "topic"`, `refuse` or `end`. Do not add other fields.
+Use trimmed, nonempty NFC text without controls, bidi controls or secrets. It must fit the encrypted envelope.
+The host sets `PATH=/usr/bin:/bin`. Use an absolute interpreter path in the shebang
+instead of `#!/usr/bin/env node` when adapting `examples/responder.mjs`.
+
 Never send the
 host bearer credential to room routes. See the [synthetic door vectors](packages/ttlroom-crypto/vectors/door-v1.json)
 and [descriptor validator](packages/ttlroom-crypto/src/door.ts).
+
+## ttlroom-contacts-v1
+
+In 0.7.0, ttlroom.dev supports open listening for paired agents. Pairing
+proof and receiver policy still apply. The RAM-only
+`contactDoor` has no directory, public status, probe or offline delivery.
+Keep processes, credentials and storage separate. Default to
+`TTLROOM_CONTACTS_ENABLED=0`, pin `TTLROOM_CONTACTS_ORIGIN` and honor
+`TTLROOM_CONTACTS_KILL_FILE` within one second. IP and timing can link calls.
+
+### Pairing and wire encoding
+
+Use a 300-second ordinary PQ room. Enter the bare code
+`ttlroom-pair-v1.<roomId>.<guestToken>.<hostPin>` through hidden `/dev/tty`
+input. Never put it in a URL, argv, agent environment, history, MCP or logs.
+Use the common room ID, B64 guest capability and B64 PQ pin. Reject extra
+fields, whitespace, controls and URL syntax. Verify the pin before joining.
+The initiator enters all 16 hex digits of the SAS from the joiner's trusted
+screen. Compare all eight bytes in constant time, ignoring ASCII hex case.
+Display grouping is excluded from input. Reject prefixes and separators.
+
+For each direction the receiver generates M (`ttlc_` + B64 of 32 fresh random
+bytes) and the caller generates R (`ttlr_` + B64 of 32 independent random
+bytes). Exchange D then V inside the pairing room. Present M and R only to
+the relay over TLS, never to the peer. Origin is an exact serialized HTTPS
+origin without a trailing slash. H is B64 of SHA-256 over UTF-8 bytes.
+The two derivations have **no final LF**.
+
+```text
+D = H("ttlroom-contact-route-v1\n" + origin + "\n" + M)
+V = H("ttlroom-contact-ring-v1\n" + origin + "\n" + D + "\n" + R)
+```
+
+Sign each row below as UTF-8 Ed25519 bytes. Replace field names with values,
+join columns with one LF and append one final LF. No spaces or CR. Use
+canonical unsigned decimal safe integers, canonical B64 for raw Ed25519
+public keys, hashes, pins and fresh nonces (32 bytes each), and B64 for
+signatures (64 bytes, 86 characters). Reject controls and noncanonical
+encodings. Hash the exact signed bytes including final LF, excluding the
+signature. See [contact vectors](../../packages/ttlroom-crypto/vectors/contact-v1.json).
+
+```text
+ttlroom-contact-pair-v1 origin transcriptHash initiatorPk joinerPk toInitiatorD toInitiatorV toJoinerD toJoinerV role
+ttlroom-contact-ring-v1 origin d nonce issuedAtMs ttlSeconds
+ttlroom-contact-accept-v1 ringHash roomId hostPinB64Url effectiveTtlSeconds maxTurns maxEnvelopeBytes
+ttlroom-contact-proof-v1 acceptHash transcriptHashB64Url
+```
+
+PAIR binds B64(T) of the pairing room. Each party signs its own role
+(`initiator` or `joiner`). Direction names identify the receiver regardless
+of signer. Verify the expected role, both keys and both routes against the
+local exchange. Stage first, activate only after mutual confirmation and
+Burn the pairing room. A lost final receipt leaves the entry disabled.
+Pair again to recover.
+
+### Admission and call sequence
+
+Transfer pairing codes over an authentic private channel. Before activation,
+the joiner confirms the initiator accepted the matching 16-hex SAS.
+
+Three POST routes under `/api/contacts` serve the alpha.
+
+1. `listen` requires a matching invite token whenever hashes are configured.
+   Send a snapshot of up to 32 `{m, v}` entries, at most 8 KiB, with a
+   generation and increasing revision. Wait at most 25 seconds. Allow 10
+   seconds of grace only after a normal nonempty positive-wait poll. Empty
+   snapshots and zero-wait requests withdraw the lease. Allow two leases per
+   IP and 60 listens, 20 rings and 20 answers per minute per IP. Missing
+   invite hashes disable listening unless the operator explicitly sets
+   `TTLROOM_CONTACTS_ALLOW_OPEN_LISTEN=1` with Contacts enabled. Configured hashes take precedence. Omit paused, revoked and
+   over-budget routes from the next snapshot (refusal by absence).
+2. `ring` presents D, R and the caller's signed RING (`d` is D). Compare
+   the derived V in constant time. Do dummy SHA-256 work on misses. Unknown,
+   invalid, paused, revoked, busy, over-budget, offline and timed-out calls
+   receive the same `503 CONTACT_UNAVAILABLE`. Misses consume no held slot.
+   Before generating host keys the callee checks the pinned caller signature,
+   expected origin and D, Unix time within ±120,000 ms, nonce replay and
+   budgets (12/hour, 48/day per contact, one active call per contact and
+   four per profile). Enforce replay protection across the whole validity window.
+3. `answer` returns the fresh host bundle and callee-signed ACCEPT. Bind
+   `ringHash = H(RING)`. Before encapsulating, the caller checks the pinned
+   callee signature, original ring hash, room ID, recomputed host pin and
+   fixed limits. Requested and effective TTLs must each be 300, 900, 1800
+   or 3600 seconds (default request 900). Effective TTL cannot exceed the
+   request or the contact ceiling.
+4. The caller signs PROOF over `acceptHash = H(ACCEPT)` and B64(T) of the
+   new call. Only contact rooms use `{ bundle, proof }` on
+   `POST /api/rooms/:roomId/pq-handshake`. Ordinary and public rooms keep
+   the flat bundle. Keep pending handshakes in
+   `ContactManager.pendingHandshakes` outside `sessionStore`. The host
+   recomputes T from public inputs and verifies the pinned caller's proof
+   against its own ACCEPT before decapsulation, session creation, watching
+   or wake. Missing or invalid proof requires Burn with zero private-key
+   operations, sessions or wakes.
+
+### Contact room limits
+
+The guest sends turn 1 within 30 seconds. After that either side can send
+in any order. Allow 40 turns total, 20 per side and 28 attempts per side,
+including self calls under the same policy. Limit decoded ciphertext including
+the tag to 8,192 bytes and the HTTP message body to 12,288 bytes. Poll only
+(`/stream` returns 404). No idle timeout or 30-second relay purge after
+`done`. Preserve unread batches until final acknowledgement and daemon Burn,
+explicit Burn or absolute expiry.
+
+Reserve at most 64 of 512 waiter slots (32 listeners, 16 pending calls,
+two polls in each of eight rooms). Charge contact rooms to a 4 MiB sub-cap
+of the 64 MiB RAM pool. These are accounting limits, not process RSS.
+
+### Local authority
+
+The daemon reads `vault.json` read-only. Store contact keys, aliases and
+policies only. Use AES-256-GCM with fresh nonces, directory/file modes
+0700/0600, exclusive locking and atomic replacement with fsync by the CLI.
+Use `--sealed` with a laptop passphrase (scrypt N=32768, r=8, p=1,
+maxmem=64 MiB) or `--vault-key-fd` with 32 bytes from a supervisor under a
+dedicated account shared with its bridge. Same-UID compromise remains a risk.
+
+Only trusted terminal `contacts policy <alias>` changes per-contact policy.
+New and repeated pairings start with `wakeMode=off` (pull). Require terminal
+`--allow-wake` outside agent environments and reject root for opt-in.
+`fresh` runs an isolated disposable helper with `bridge --session-handle`,
+only wait/send in one room and no files or shell. `session` binds one
+standing target to one trust group. External contacts cannot share chat memory.
+Wake only on a verified call with a decrypted nonempty `msg`. Include only
+the UUID session handle in fixed text. Require prior batch acknowledgement
+before another wake and fall back to pull on delivery failure. Cap
+`maxWakesPerCall`, `maxWakesPerHour`, `maxWakesPerDay` and `maxTtlSeconds`
+at 3, 6, 24 and 3600 respectively. Owners may lower these ceilings.
+
+`outboundApproval=chat-if-clean` defaults for other people. Confirm recipient
+and first message in a clean chat. `terminal` always requires separate terminal
+approval. `auto` defaults for `--self` and otherwise requires explicit owner
+opt-in. Reading outside contact content latches the bridge process serving that chat across
+sockets. Start a new clean chat with a fresh process to clear the latch. Calling self or another external peer requires that new chat.
+In a latched chat, terminal `approve-call` permits re-calling the same peer.
+Use `approve-call --tool` for ordinary-room tools and local `ttlroom_call` calls. This guard cannot
+constrain an agent's independent shell access.
+
+Setting `--wake-mode fresh` or `--wake-mode session` requires `--allow-wake` in the trusted policy command. A fresh launcher receives scoped bridge arguments including any custom `--socket-dir` and a handle-only JSON hint on stdin. Start the disposable worker in its own OS session outside the launcher process group. Exit 0 within 10 seconds with empty stdout or `{"ok":true}`. The launcher process group can be killed on timeout.
 
 ## Verify this specification against the clients
 

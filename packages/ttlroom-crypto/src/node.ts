@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import * as contact from './contact.js';
 import { zeroBytes } from './bytes.js';
-import { decodeDoorSignature, doorPolicyBytes, isValidDoorHostToken, type DoorDescriptor } from './door.js';
+import {
+  decodeDoorSignature, doorPolicyBytes, isValidDoorBytes32, isValidDoorHostToken, isValidDoorOrigin, type DoorDescriptor,
+} from './door.js';
 import { GCM_TAG_BYTE_LENGTH } from './e2ee.js';
 import { PQ_ML_KEM_768_EK_BYTES, PQ_X25519_PUBLIC_KEY_BYTES } from './pq.js';
 import type { CryptoProvider } from './provider.js';
@@ -157,3 +160,61 @@ export function doorHostTokenSha256Hex(token: string): string {
   if (!isValidDoorHostToken(token)) throw new Error('Invalid door host token');
   return crypto.createHash('sha256').update(token, 'utf8').digest('hex');
 }
+
+export * from './contact.js';
+
+export function contactHash(bytes: Uint8Array): string {
+  return nodeCrypto.sha256(bytes).toString('base64url');
+}
+
+export function deriveContactRoute(origin: string, m: string) {
+  if (!isValidDoorOrigin(origin) || !contact.isValidContactRouteToken(m)) throw new Error('Invalid contact route');
+  return contactHash(Buffer.from(['ttlroom-contact-route-v1', origin, m].join('\n')));
+}
+
+export function deriveContactRingVerifier(origin: string, d: string, r: string) {
+  if (!isValidDoorOrigin(origin) || !isValidDoorBytes32(d) || !contact.isValidContactRingToken(r)) {
+    throw new Error('Invalid contact ring verifier');
+  }
+  return contactHash(Buffer.from(['ttlroom-contact-ring-v1', origin, d, r].join('\n')));
+}
+
+export function equalContactDigests(a: string, b: string) {
+  return isValidDoorBytes32(a) && isValidDoorBytes32(b) && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
+
+export function verifyContactSas(expected: string, entered: string) {
+  const full = (s: string) => typeof s === 'string' && /^[a-fA-F0-9]{16}$/.test(s);
+  return full(expected) && full(entered) &&
+    crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(entered, 'hex'));
+}
+
+function contactSignatures<T>(encode: (fields: T) => Uint8Array) {
+  return {
+    sign: (privateKeyPem: string, fields: T) => signDoor(privateKeyPem, encode(fields)),
+    verify(pk: string, fields: T, sig: string) {
+      try {
+        return verifyDoor(pk, encode(fields), sig);
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+const pair = contactSignatures(contact.contactPairPreimage);
+export const signContactPair = pair.sign;
+export function verifyContactPair(pk: string, fields: contact.ContactPairFields, sig: string) {
+  return pair.verify(pk, fields, sig) && pk === (fields.role === 'initiator' ? fields.initiatorPk : fields.joinerPk);
+}
+
+export const { sign: signContactRing, verify: verifyContactRing } = contactSignatures(contact.contactRingPreimage);
+const accept = contactSignatures(contact.contactAcceptPreimage);
+export const signContactAccept = accept.sign;
+export function verifyContactAccept(pk: string, fields: contact.ContactAcceptFields, sig: string,
+  requestedTtlSeconds: number) {
+  return contact.isContactTtl(requestedTtlSeconds) && accept.verify(pk, fields, sig) &&
+    fields.effectiveTtlSeconds <= requestedTtlSeconds;
+}
+
+export const { sign: signContactProof, verify: verifyContactProof } = contactSignatures(contact.contactProofPreimage);

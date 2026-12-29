@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-MITNC-1.0
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import {
   doorAcceptPreimage, doorPolicyPreimage, generateDoorHostToken, generateDoorNonce, isValidDoorDescriptor,
   isValidDoorPublicKey, type DoorDescriptor,
@@ -17,7 +19,9 @@ import {
   zeroEstablishedRatchet, zeroPendingHostKeys,
 } from '../src/pqCrypto.js';
 import { publicSecret } from '../src/publicGuard.js';
-import { execSelector, parseHostConfig, PublicResponder } from '../src/publicResponder.js';
+import { fileURLToPath } from 'node:url';
+import { publicHost } from '../src/publicHost.js';
+import { checkExecutable, selectorMode, execSelector, parseHostConfig, PublicResponder } from '../src/publicResponder.js';
 import { TTLRoomToolExecutor } from '../src/tools.js';
 import type { PqEstablishedRatchetState } from '../src/types.js';
 import { fixture } from './ownerFixture.js';
@@ -65,6 +69,12 @@ describe('custom selector output and process cleanup', () => {
   const valid = { intent: 'answer', factIds: ['hours'] };
   const output = (value: unknown) => 'console.log(' + JSON.stringify(JSON.stringify(value)) + ');';
 
+  async function expectGroupGone(pid: number) {
+    return vi.waitFor(() => {
+      expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    }, { timeout: 1500 });
+  }
+
   async function runSelector(program: string, expected: 'reject' | 'timeout' | 'answer' | 'reap' = 'reject') {
     const dir = mkdtempSync(join(tmpdir(), 'door-guard-'));
     const file = join(dir, 'selector');
@@ -78,7 +88,24 @@ describe('custom selector output and process cleanup', () => {
         'fs.writeFileSync(' + JSON.stringify(pidFile) + ',String(process.pid));', program,
       ].join('\n'), { mode: 0o700 });
       const responder = new PublicResponder(custom, 'exec:' + file);
-      const reply = shortTimeout ? undefined : await responder.respond(['hours'], 'en');
+      if (shortTimeout) {
+        // A cold Node process may be killed before it can write its PID.
+        const spawn = vi.spyOn(childProcess, 'spawn');
+        try {
+          syncBuiltinESMExports();
+          await expect(execSelector(file, '{}', undefined, 750)).rejects.toThrow('SELECTOR_FAILED');
+          expect(spawn).toHaveBeenCalledOnce();
+          const child = spawn.mock.results[0]!.value as childProcess.ChildProcess;
+          expect(child.pid).toBeGreaterThan(1);
+          expect(child.signalCode).toBe('SIGKILL');
+          await expectGroupGone(child.pid!);
+          return;
+        } finally {
+          spawn.mockRestore();
+          syncBuiltinESMExports();
+        }
+      }
+      const reply = await responder.respond(['hours'], 'en');
       if (expected === 'reap') {
         const childPid = Number(readFileSync(childFile, 'utf8'));
         expect(childPid).toBeGreaterThan(1);
@@ -87,23 +114,18 @@ describe('custom selector output and process cleanup', () => {
           expect(() => process.kill(childPid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
         }, { interval: 5, timeout: 250 });
       }
-      if (shortTimeout) await expect(execSelector(file, '{}', undefined, 750)).rejects.toThrow('SELECTOR_FAILED');
 
       // The selector is the process-group leader. Check descendants even after a successful exit.
       const pid = Number(readFileSync(pidFile, 'utf8'));
       expect(pid).toBeGreaterThan(1);
-      await vi.waitFor(() => {
-        expect(() => process.kill(-pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
-      }, { timeout: 1500 });
+      await expectGroupGone(pid);
       if (expected === 'answer' || expected === 'reap') {
         expect(reply).toEqual({ kind: 'msg', text: config.facts[0]!.en + ' [card:hours]', agentLabel: '' });
         expect(responder.failures).toBe(0);
         return reply;
       }
-      if (!shortTimeout) {
-        expect(reply).toEqual(unavailable);
-        expect(responder.failures).toBe(1);
-      }
+      expect(reply).toEqual(unavailable);
+      expect(responder.failures).toBe(1);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 
@@ -345,5 +367,106 @@ describe('public calls stay bound to their preview, peer and session', () => {
       peerIsPublicAgent: true, untrustedPeerContent: true,
       untrustedMessages: [{ text: 'Visitor-visible answer', untrustedPeerContent: true }],
     });
+  });
+});
+
+it('blocks contact material at the public boundary', () => {
+  for (const prefix of ['ttlc_', 'ttlr_', 'ttlroom-pair-v1.', 'ttlroom-grant-v1.']) {
+    expect(publicSecret(prefix + generateDoorNonce())).toBe(true);
+  }
+});
+
+vi.mock('node:fs', async importOriginal => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, readSync: vi.fn(fs.readSync) };
+});
+
+describe('offline cases and selector guards', () => {
+  const example = fileURLToPath(new URL('../examples/responder.mjs', import.meta.url));
+  const config = fileURLToPath(new URL('../examples/endpoint.example.json', import.meta.url));
+  let base: string;
+  beforeEach(() => {
+    for (const key of Object.keys(process.env)) {
+      if (/^(PI_|OPTCHAT_|TTLROOM_NOTES_|TTLROOM_FEEDBACK_TELEGRAM_BOT_TOKEN|ORCA_TERMINAL_HANDLE|CLAUDECODE|CODEX_SANDBOX)/.test(key)) {
+        vi.stubEnv(key, undefined);
+      }
+    }
+    base = mkdtempSync(join(tmpdir(), 'guards-'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.clearAllMocks();
+    rmSync(base, { recursive: true, force: true });
+  });
+
+  it.each(['PI_HOME', 'OPTCHAT_KEY', 'TTLROOM_NOTES_DIR', 'TTLROOM_FEEDBACK_TELEGRAM_BOT_TOKEN'])(
+    'allows help but rejects live commands even for empty %s', async key => {
+      await publicHost(['--help'], vi.fn());
+      vi.stubEnv(key, '');
+      await publicHost(['--help'], vi.fn());
+      await expect(publicHost(['run'], vi.fn())).rejects.toThrow('UNSAFE_HOST_ENVIRONMENT');
+    });
+
+  it('rejects agent names and shebangs at startup and before spawn', async () => {
+    for (const name of ['Pi', 'pi2', 'pi-cli', 'pi_tool', 'optchat.exe', 'goose', 'amp', 'copilot', 'cursor']) {
+      await expect(execSelector(join(base, name), '{}')).rejects.toThrow('UNSAFE_SELECTOR');
+    }
+    const file = join(base, 'picker');
+    for (const line of ['/bin/pi', '/usr/bin/env optchat', '/usr/bin/env -S "codex --quiet"', '/bin/claude']) {
+      writeFileSync(file, '#!' + line + '\n', { mode: 0o700 });
+      expect(() => checkExecutable(file)).toThrow('UNSAFE_SELECTOR');
+      await expect(execSelector(file, '{}')).rejects.toThrow('UNSAFE_SELECTOR');
+    }
+    for (const line of ['/bin/sh', '/usr/bin/env node', '/bin/python3']) {
+      writeFileSync(file, '#!' + line + '\n# pi');
+      expect(checkExecutable(file)).toBeUndefined();
+    }
+    expect(selectorMode('exec:/bin/pipeline')).toBe('custom');
+    chmodSync(file, 0o600);
+    expect(() => checkExecutable(file)).toThrow('INVALID_SELECTOR');
+    const link = join(base, 'link');
+    symlinkSync(example, link);
+    expect(() => checkExecutable(link)).toThrow('INVALID_SELECTOR');
+  });
+
+  it('requires the shipped path and pinned bytes even for an executable copy', () => {
+    const copy = join(base, 'examples', 'responder.mjs');
+    mkdirSync(join(base, 'examples'));
+    writeFileSync(copy, readFileSync(example), { mode: 0o700 });
+    expect(() => checkExecutable(copy)).toThrow('INVALID_SELECTOR');
+    expect(checkExecutable(example)).toBe(readFileSync(example, 'utf8'));
+    vi.mocked(readSync).mockImplementationOnce((_fd, buffer) => {
+      const bytes = Buffer.from(readFileSync(example));
+      bytes[0] = 0;
+      bytes.copy(buffer as Buffer);
+      return bytes.length;
+    });
+    expect(() => checkExecutable(example)).toThrow('INVALID_SELECTOR');
+  });
+
+  it('limits case files and reports only the failing row', async () => {
+    const path = join(base, 'cases.json');
+    const run = (cmd: string, ...args: string[]) => publicHost([cmd, '--dir', join(base, 'host'), ...args], vi.fn());
+    await run('init', '--config', config);
+    const test = () => run('test', '--cases', path);
+    const row = { lang: 'en', ask: 'books', expect: { card: 'books' } };
+    await expect(run('check', '--cases', path)).rejects.toThrow('INVALID_ARGUMENT');
+    symlinkSync(config, path);
+    await expect(test()).rejects.toThrow('UNSAFE_FILE');
+    rmSync(path);
+    writeFileSync(path, JSON.stringify({ v: 1, cases: Array(500).fill(row) }).padEnd(256 * 1024));
+    await test();
+    writeFileSync(path, ' '.repeat(256 * 1024 + 1));
+    await expect(test()).rejects.toThrow('UNSAFE_FILE');
+    for (const value of ['{', [], { v: 2, cases: [row] }, { v: 1, cases: [row], extra: 1 },
+      { v: 1, cases: Array(501).fill(row) }]) {
+      writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value));
+      await expect(test()).rejects.toThrow('INVALID_CASES');
+    }
+    for (const patch of [{ lang: 'fr' }, { ask: ' ' }, { extra: 1 }, { expect: 'refuse' },
+      { expect: { card: 'books', extra: true } }, { ask: 'я'.repeat(996) + 'x', expect: 'refuse' }]) {
+      writeFileSync(path, JSON.stringify({ v: 1, cases: [row, { ...row, ...patch }] }));
+      await expect(test()).rejects.toThrow(/^SIMULATION_CASE_FAILED_2$/);
+    }
   });
 });

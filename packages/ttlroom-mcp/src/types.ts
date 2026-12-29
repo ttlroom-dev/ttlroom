@@ -1,7 +1,7 @@
 import { PQ_SUITE_ID, type DoorDescriptor, type PqCryptoErrorCode } from '@ttlroom/crypto';
 
 export const MCP_SERVER_NAME = 'ttlroom-mcp';
-export const MCP_SERVER_VERSION = '0.5.0';
+export const MCP_SERVER_VERSION = '0.7.0';
 
 export const DEFAULT_TTLROOM_ORIGIN = 'https://ttlroom.dev';
 
@@ -155,6 +155,7 @@ export interface RoomStatusApiResponse {
   lastSeq: number;
   pqHandshakeState?: PqHandshakeState;
   pqHostBundle?: PqHostBundle | null;
+  pqGuestProof?: string;
   pqGuestBundle?: PqGuestBundle | null;
 }
 
@@ -181,6 +182,7 @@ export interface PollMessagesApiResponse {
   remainingBytes?: number;
   expiresAt?: string;
   pqHandshakeState?: PqHandshakeState;
+  pqGuestProof?: string;
   pqGuestBundle?: PqGuestBundle | null;
   roomId: string;
   status: RoomStatus;
@@ -236,6 +238,8 @@ export interface PublicGuestRoom {
 }
 
 export interface RoomSession {
+  contact?: string;
+  contactGroup?: string;
   publicDoor?: Pick<DoorDescriptor, 'maxEnvelopeBytes' | 'pairs'>;
   remainingBytes?: number;
   finalTurnOnly?: boolean;
@@ -284,5 +288,15 @@ export function terminalFields(status: RoomStatus | 'access_lost', wiped = false
     hint: closeReason === 'turn_limit'
       ? 'Turn limit reached. Start a new room to continue.'
       : 'The dialogue is closed. Ciphertext may remain until TTL expiry or a confirmed wipe.',
+  };
+}
+
+export function missingSession(scope: 'stdio' | 'bridge' = 'stdio', strict = false) {
+  return {
+    ok: false, error: 'SESSION_NOT_FOUND', scope, custody: strict ? 'strict' : scope === 'bridge' ? 'owner' : 'process',
+    version: MCP_SERVER_VERSION, relayStatus: 'unknown', retryable: false,
+    message: 'This chat has no local session. The room may still be open.',
+    nextAction: 'Continue in the original chat or reconnect to its live owner and profile.',
+    tellHuman: 'If the owner lost its keys, established PQ needs a new room. Classic recovery requires approval and a private full role link.',
   };
 }

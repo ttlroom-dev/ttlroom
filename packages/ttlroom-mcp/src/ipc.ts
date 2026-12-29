@@ -226,7 +226,7 @@ export type Request =
   | { method: 'drain'; handle?: string; roomId?: string; ackBatchId?: string }
   | { method: 'ack'; handle?: string; roomId?: string; batchId: string }
   | { method: 'resolveHandle' | 'export'; sessionHandle: string }
-  | { method: 'call'; name: string; args: Record<string, unknown> }
+  | { method: 'call'; sessionHint?: string; bridgeId?: string; contacts?: boolean; name: string; args: Record<string, unknown> }
   | { method: 'import'; args: Record<string, unknown> };
 
 export async function serve(socket: Socket, profile: string, key: Buffer, exportKey: Buffer | undefined,
@@ -277,6 +277,7 @@ export async function request(ep: Endpoint, request: Request): Promise<ToolResul
     const nonce = randomBytes(32).toString('hex');
     write(socket, { profile: ep.profile, nonce });
     const hello = await read(socket);
+    if (hello.error === 'WATCH_BUSY') return { ok: false, error: 'WATCH_BUSY', retryable: true, nextAction: 'Wait for an operation to finish and retry.' };
     if (hello.error === 'IPC_PROFILE_MISMATCH') throw new IpcError(hello.error);
     const challenge = ep.profile + ':' + nonce + ':' + hello.nonce;
     verify(key, 'owner', challenge, hello.proof);
@@ -286,7 +287,8 @@ export async function request(ep: Endpoint, request: Request): Promise<ToolResul
       proof: proof(key, 'client', challenge).toString('hex'),
       ...seal(key, 'request:' + challenge, {
         exportProof: extra && proof(extra, 'export', challenge).toString('hex'),
-        request,
+        request: request.method === 'call' && request.args?.claimWake === true
+          ? { ...request, sessionHint: process.env.ORCA_AGENT_SESSION_ID } : request,
       }),
     });
     const response = await read(socket, 4 * DEFAULT_MAX_FRAME_BYTES);

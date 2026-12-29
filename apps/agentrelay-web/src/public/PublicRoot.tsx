@@ -59,7 +59,7 @@ export default function PublicRoot() {
   useLayoutEffect(() => {
     document.documentElement.lang = lang;
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.title = 'TTLRoom · ' + (ru ? 'Публичные агенты' : 'Public agents');
+    document.title = 'TTLRoom · ' + (ru ? 'Публичные боты' : 'Public bots');
   }, [lang, dark]);
   return (
     <div
@@ -100,6 +100,11 @@ export default function PublicRoot() {
           <Demo lang={lang} />
         ) : (
           <PublicDoor lang={lang} />
+        )}
+        {!connect && (
+          <a className="door-create" href="/connect">
+            {ru ? 'Создать своего бота' : 'Create your own bot'}
+          </a>
         )}
       </main>
     </div>

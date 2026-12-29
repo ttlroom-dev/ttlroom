@@ -1,0 +1,24 @@
+[Unit]
+Description=TTLRoom public FAQ host %i
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+User=10001
+Group=10001
+UMask=0077
+ExecStart=/usr/bin/env -i PATH=/usr/bin:/bin /usr/bin/node /opt/ttlroom/cli.mjs public-host run --dir /var/lib/ttlroom/%i --selector builtin:faq
+Restart=on-failure
+RestartPreventExitStatus=78
+RestartSec=10s
+TimeoutStopSec=30s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/ttlroom/%i
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,90 @@
+{
+  "version": "ttlroom-contacts-v1",
+  "initiatorSeed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "joinerSeed": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+  "toInitiator": {
+    "m": "ttlc_QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+    "r": "ttlr_YGFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6e3x9fn8",
+    "d": "mWxvGXBZXSMtDn4YX4pxgNSS6w4SwAhDWLgSrjq7VXs",
+    "v": "Uq96ByuuNrInfAFxD68FB4YOSn5n_qE77BiEepS3zh8"
+  },
+  "toJoiner": {
+    "m": "ttlc_gIGCg4SFhoeIiYqLjI2Oj5CRkpOUlZaXmJmam5ydnp8",
+    "r": "ttlr_oKGio6SlpqeoqaqrrK2ur7CxsrO0tba3uLm6u7y9vr8",
+    "d": "5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE",
+    "v": "f7dRkHpsR_kBaKQWlV8DHVgfgpwM7i07LrJ6wN3Vdu4"
+  },
+  "pairing": {
+    "roomId": "rm_ContactPairRoom1",
+    "guestToken": "wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8",
+    "hostPin": "4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8"
+  },
+  "code": "ttlroom-pair-v1.rm_ContactPairRoom1.wMHCw8TFxsfIycrLzM3Oz9DR0tPU1dbX2Nna29zd3t8.4OHi4-Tl5ufo6err7O3u7_Dx8vP09fb3-Pn6-_z9_v8",
+  "sas": "701126CA07EF0152",
+  "pairInitiator": {
+    "fields": {
+      "origin": "https://relay.example",
+      "transcriptHash": "cBEmygfvAVJKclH1LPCVxlniSocKl_JsJKnbkitjGNE",
+      "initiatorPk": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+      "joinerPk": "Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc",
+      "toInitiatorD": "mWxvGXBZXSMtDn4YX4pxgNSS6w4SwAhDWLgSrjq7VXs",
+      "toInitiatorV": "Uq96ByuuNrInfAFxD68FB4YOSn5n_qE77BiEepS3zh8",
+      "toJoinerD": "5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE",
+      "toJoinerV": "f7dRkHpsR_kBaKQWlV8DHVgfgpwM7i07LrJ6wN3Vdu4",
+      "role": "initiator"
+    },
+    "preimage": "ttlroom-contact-pair-v1\nhttps://relay.example\ncBEmygfvAVJKclH1LPCVxlniSocKl_JsJKnbkitjGNE\nA6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg\nKay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc\nmWxvGXBZXSMtDn4YX4pxgNSS6w4SwAhDWLgSrjq7VXs\nUq96ByuuNrInfAFxD68FB4YOSn5n_qE77BiEepS3zh8\n5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE\nf7dRkHpsR_kBaKQWlV8DHVgfgpwM7i07LrJ6wN3Vdu4\ninitiator\n",
+    "hash": "L5E7fjG4DpU9J2I4qVW24guIF3MgvwsAbBkSOR4EHME",
+    "sig": "m9frVNmX3sCCdCjRnTy5Ty6jczEDLRYh90GFDGZPAbuASggcisgikerC6soV0N9-pn3w_A8qkkVj9fYYEYYpCA"
+  },
+  "pairJoiner": {
+    "fields": {
+      "origin": "https://relay.example",
+      "transcriptHash": "cBEmygfvAVJKclH1LPCVxlniSocKl_JsJKnbkitjGNE",
+      "initiatorPk": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+      "joinerPk": "Kay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc",
+      "toInitiatorD": "mWxvGXBZXSMtDn4YX4pxgNSS6w4SwAhDWLgSrjq7VXs",
+      "toInitiatorV": "Uq96ByuuNrInfAFxD68FB4YOSn5n_qE77BiEepS3zh8",
+      "toJoinerD": "5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE",
+      "toJoinerV": "f7dRkHpsR_kBaKQWlV8DHVgfgpwM7i07LrJ6wN3Vdu4",
+      "role": "joiner"
+    },
+    "preimage": "ttlroom-contact-pair-v1\nhttps://relay.example\ncBEmygfvAVJKclH1LPCVxlniSocKl_JsJKnbkitjGNE\nA6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg\nKay64UG8yvCyLhqU000LxzYeUm0L_hLIl5S8kyKWbdc\nmWxvGXBZXSMtDn4YX4pxgNSS6w4SwAhDWLgSrjq7VXs\nUq96ByuuNrInfAFxD68FB4YOSn5n_qE77BiEepS3zh8\n5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE\nf7dRkHpsR_kBaKQWlV8DHVgfgpwM7i07LrJ6wN3Vdu4\njoiner\n",
+    "hash": "radGWz2ZFqnGgQjbwQV5TRfkHqnUKvNO6BN5SIfz2Fk",
+    "sig": "dpuFGLofeTga-fehXnimTKw4werFM54J2RhFnzZe0jEcAhAL_c71b9r1qY8PpPKTTqdByjdDa4oVPudx2JPDAw"
+  },
+  "ring": {
+    "fields": {
+      "origin": "https://relay.example",
+      "d": "5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE",
+      "nonce": "9LBBznTZ32-3glTSDJaFHSaCcdYpwL_W1bQoDfM9mDk",
+      "issuedAtMs": 1798243200000,
+      "ttlSeconds": 1800
+    },
+    "preimage": "ttlroom-contact-ring-v1\nhttps://relay.example\n5kX2r2u2R5kZVw37kqyxkEboPW1sPEW1kB7dQsXnQbE\n9LBBznTZ32-3glTSDJaFHSaCcdYpwL_W1bQoDfM9mDk\n1798243200000\n1800\n",
+    "hash": "XkydEHuIvMYW3YgnTygC6RqAyMZauMoPIDOJFy_slHE",
+    "sig": "Rmc9EjSFwFWV2tNqbA_5wWDZm7pnnKKtrSudlWEKVf1Gl6TkMDdj4ubzduGKRcOMAP45Q8VzegU2rxaWwC0QDw"
+  },
+  "accept": {
+    "fields": {
+      "ringHash": "XkydEHuIvMYW3YgnTygC6RqAyMZauMoPIDOJFy_slHE",
+      "roomId": "rm_ContactCallRoom1",
+      "hostPinB64Url": "irwmeCV3_lspT8gzSSjfHiPwY6Wo-rCfMXpQbbRNIHY",
+      "effectiveTtlSeconds": 900,
+      "maxTurns": 40,
+      "maxEnvelopeBytes": 8192
+    },
+    "preimage": "ttlroom-contact-accept-v1\nXkydEHuIvMYW3YgnTygC6RqAyMZauMoPIDOJFy_slHE\nrm_ContactCallRoom1\nirwmeCV3_lspT8gzSSjfHiPwY6Wo-rCfMXpQbbRNIHY\n900\n40\n8192\n",
+    "hash": "06GuNqc1iVQ08evTpuoyYJFfwvE5xeaPka40pA5C8Gs",
+    "sig": "yv_5dT1EzjrkK7_eyDf0Dz4CCVYhGh7QyQh67hf3NR5cEko3QH0mL9pfOShgvaB43jQDz2PIXf4MeqxXQTrGBA"
+  },
+  "proof": {
+    "fields": {
+      "acceptHash": "06GuNqc1iVQ08evTpuoyYJFfwvE5xeaPka40pA5C8Gs",
+      "transcriptHashB64Url": "0vcbIbB20kNBHUpvQk_umt2qDIcpU-eF5iLnjpkjpIk"
+    },
+    "preimage": "ttlroom-contact-proof-v1\n06GuNqc1iVQ08evTpuoyYJFfwvE5xeaPka40pA5C8Gs\n0vcbIbB20kNBHUpvQk_umt2qDIcpU-eF5iLnjpkjpIk\n",
+    "hash": "GwKH8Lg5zaud91ITUWws0NiXUIwHzzlxdNsTg7vHJzs",
+    "sig": "FO2lBsvqXAd-fWEZntTMo_CVPnR9L5gDE9XROI96KyTncl5GNJw7fQigfGxy3qprfEUOAHjFRF3ThtQRix0WAg"
+  }
+}

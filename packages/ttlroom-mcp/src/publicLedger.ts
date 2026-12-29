@@ -2,10 +2,16 @@ import {
   closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync,
   unlinkSync, writeFileSync,
 } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
 export class HostError extends Error {}
+
+const heldGuards = new Set<string>();
+function inode(path: string) {
+  const { dev, ino } = lstatSync(path, { bigint: true });
+  return dev + ':' + ino;
+}
 
 export function privateDir(dir: string) {
   const stat = lstatSync(dir);
@@ -30,8 +36,14 @@ export function checkExecutable(path: string) {
   }
 }
 
+export function assertNotHeldGuard(path: string) {
+  // Even closing a read-only alias would drop this process's POSIX locks.
+  if (heldGuards.size && heldGuards.has(inode(path))) throw new HostError('UNSAFE_FILE');
+}
+
 export function readHostFile(path: string, secret = true) {
   if (!checkFile(path, secret)) throw new HostError('FILE_MISSING');
+  assertNotHeldGuard(path);
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(fd);
@@ -57,6 +69,7 @@ export function atomicWrite(path: string, data: string) {
 export interface SpendCaps {
   maxCallMicros: number;
   dailyMicros: number;
+  dailyRequests?: number;
   monthlyMicros: number;
 }
 
@@ -64,12 +77,25 @@ interface Totals {
   time: number;
   day: number;
   month: number;
+  requests?: number;
   overrunMicros?: number;
 }
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0;
 const day = (time: number) => new Date(time).toISOString().slice(0, 10);
 const month = (time: number) => day(time).slice(0, 7);
+
+export function readLedgerTotals(path: string) {
+  let last: Totals;
+  try {
+    last = JSON.parse(readHostFile(path));
+    if (!last || Object.keys(last).some(k => !['time', 'day', 'month', 'requests', 'overrunMicros'].includes(k)) ||
+        (last.requests !== undefined && !count(last.requests)) ||
+        (last.overrunMicros !== undefined && (!count(last.overrunMicros) || !last.overrunMicros)) ||
+        ![last.time, last.day, last.month].every(count) || last.day > last.month) throw new Error();
+  } catch { throw new HostError('INVALID_LEDGER'); }
+  return last;
+}
 
 export function initializeLedger(dir: string, now = Date.now()) {
   privateDir(dir);
@@ -85,30 +111,144 @@ function isDeadPid(value: string) {
   return false;
 }
 
-function removeStaleLock(path: string) {
-  const original = lstatSync(path);
-  const pid = readHostFile(path).trim();
+function lockIdentity(path: string) {
+  const { ino, mtimeNs } = lstatSync(path, { bigint: true });
+  return { ino: String(ino), mtimeNs: String(mtimeNs) };
+}
+
+function markerMatches(path: string, pid: string, original: ReturnType<typeof lockIdentity>, guard: string) {
+  if (!checkFile(path)) return false;
+  try {
+    const meta = JSON.parse(readHostFile(path));
+    return meta?.v === 1 && meta.guard === guard && Number.isSafeInteger(meta.pid) && meta.pid > 0 && meta.pid <= 0x7fffffff &&
+      String(meta.pid) === pid && meta.ino === original.ino && meta.mtimeNs === original.mtimeNs;
+  } catch (error) {
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+function removeStaleLock(path: string, guard: string) {
+  const original = lockIdentity(path);
+  const value = readHostFile(path);
+  // A matching marker belongs to a guarded writer. We already hold its
+  // exclusive transaction, so PID reuse cannot keep that writer alive.
+  if (markerMatches(path + '.meta', value, original, guard)) {
+    unlinkSync(path);
+    return;
+  }
+  const pid = value.trim();
   if (!isDeadPid(pid)) throw new HostError('LEDGER_LOCKED');
   // Serialize recovery of this inode. Never unlink a replacement lock.
   const claim = path + '.' + original.ino;
   writeFileSync(claim, '', { flag: 'wx', mode: 0o600 });
   try {
-    if (lstatSync(path).ino !== original.ino || readHostFile(path).trim() !== pid) throw new HostError('LEDGER_LOCKED');
+    if (lockIdentity(path).ino !== original.ino || readHostFile(path).trim() !== pid) throw new HostError('LEDGER_LOCKED');
     unlinkSync(path);
   } finally { unlinkSync(claim); }
 }
 
-export function acquireLedgerLock(dir: string) {
-  const path = join(dir, 'ledger.lock');
-  const create = () => writeFileSync(path, String(process.pid), { flag: 'wx', mode: 0o600 });
-  try { create(); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new HostError('LEDGER_LOCKED');
-    try {
-      removeStaleLock(path);
-      create();
-    } catch { throw new HostError('LEDGER_LOCKED'); }
+function guardError(error: unknown) {
+  if (error instanceof HostError && error.message === 'LEDGER_LOCKED') return error;
+  // Node exposes SQLite's extended result code in errcode. The low byte
+  // is the primary code (SQLITE_BUSY = 5, SQLITE_LOCKED = 6).
+  const code = ((error as { errcode?: number })?.errcode ?? 0) & 0xff;
+  return new HostError(code === 5 || code === 6 ? 'LEDGER_LOCKED' : 'LEDGER_GUARD_FAILED');
+}
+
+function openGuard(path: string) {
+  const sqlite = process.getBuiltinModule?.('node:sqlite');
+  if (!sqlite) throw new HostError('LEDGER_GUARD_FAILED');
+  if (!checkFile(path)) {
+    try { closeSync(openSync(path, 'wx', 0o600)); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
   }
-  return () => unlinkSync(path);
+  // From here on use only lstat on the guard, including on re-entry.
+  if (!checkFile(path) || (lstatSync(path).mode & 0o777) !== 0o600) throw new HostError('LEDGER_GUARD_FAILED');
+  checkFile(path + '-journal');
+  if (checkFile(path + '-wal') || checkFile(path + '-shm')) throw new HostError('LEDGER_GUARD_FAILED');
+  const key = inode(path);
+  if (heldGuards.has(key)) throw new HostError('LEDGER_LOCKED');
+  const db = new sqlite.DatabaseSync(path);
+  heldGuards.add(key);
+  function close() {
+    try { db.close(); } finally { heldGuards.delete(key); }
+  }
+  try {
+    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE');
+    if (inode(path) !== key) throw new HostError('LEDGER_GUARD_FAILED');
+  } catch (error) {
+    close();
+    throw error;
+  }
+  function release() {
+    try {
+      try { db.exec('ROLLBACK'); } finally { close(); }
+    } catch (error) { throw guardError(error); }
+  }
+  return { key, release };
+}
+
+// Publishing a FAQ snapshot is independent of the live process's quota ledger.
+export function acquirePublishLock(dir: string) {
+  privateDir(dir);
+  const guard = openGuard(join(dir, 'publish.guard'));
+  return { [Symbol.dispose]: guard.release };
+}
+
+export function acquireLedgerLock(dir: string) {
+  dir = resolve(dir);
+  privateDir(dir);
+  const path = join(dir, 'ledger.lock');
+  const meta = path + '.meta';
+  let guard;
+  let owner;
+  try {
+    guard = openGuard(join(dir, 'ledger.guard'));
+    checkFile(meta);
+    if (checkFile(path)) removeStaleLock(path, guard.key);
+    const fd = openSync(path, 'wx', 0o600);
+    try {
+      try {
+        writeFileSync(fd, String(process.pid));
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      owner = lockIdentity(path);
+      atomicWrite(meta, JSON.stringify({ v: 1, pid: process.pid, guard: guard.key, ...owner }));
+    } catch (error) {
+      unlinkSync(path);
+      throw error;
+    }
+  } catch (error) {
+    guard?.release();
+    throw guardError(error);
+  }
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    try {
+      const current = lockIdentity(path);
+      if (current.ino !== owner.ino || current.mtimeNs !== owner.mtimeNs) throw new HostError('LEDGER_GUARD_FAILED');
+      // Remove the PID first so an interrupted release leaves no bare PID.
+      unlinkSync(path);
+      if (checkFile(meta)) unlinkSync(meta);
+    } catch (error) { throw guardError(error); }
+    finally { guard.release(); }
+  };
+  // run acquires before reading credentials and transfers ownership once.
+  let claimed = false;
+  return Object.assign(release, {
+    dir,
+    [Symbol.dispose]: () => { if (!claimed) release(); },
+    claim() {
+      if (released || claimed) throw new HostError('LEDGER_LOCKED');
+      claimed = true;
+      return release;
+    },
+  });
 }
 
 // One host owns the directory. All mutations are synchronous, including the
@@ -117,14 +257,19 @@ export class PublicLedger {
   private readonly path: string;
   private readonly release: () => void;
   private closed = false;
+  private readonly local: boolean;
 
-  constructor(dir: string, private readonly caps: SpendCaps, private readonly now = Date.now) {
-    privateDir(dir);
-    if (![caps.maxCallMicros, caps.dailyMicros, caps.monthlyMicros].every(n => count(n) && n > 0)) {
+  constructor(source: string | ReturnType<typeof acquireLedgerLock>, private readonly caps: SpendCaps,
+    private readonly now = Date.now) {
+    this.local = 'provider' in caps && caps.provider === 'Ollama' && caps.dailyRequests !== undefined;
+    if (![caps.maxCallMicros, caps.dailyMicros, caps.monthlyMicros].every(n => count(n) && (this.local ? n === 0 : n > 0)) ||
+        caps.maxCallMicros > caps.dailyMicros || caps.dailyMicros > caps.monthlyMicros ||
+        !count(caps.dailyRequests ?? 1) || (caps.dailyRequests ?? 1) <= 0) {
       throw new HostError('INVALID_CAPS');
     }
-    this.path = join(dir, 'ledger.json');
-    this.release = acquireLedgerLock(dir);
+    const lock = typeof source === 'string' ? acquireLedgerLock(source) : source;
+    this.path = join(lock.dir, 'ledger.json');
+    this.release = lock.claim();
     try { this.save(this.read()); } catch (e) { this.close(); throw e; }
   }
 
@@ -136,17 +281,12 @@ export class PublicLedger {
 
   private read(): Totals {
     if (this.closed) throw new HostError('LEDGER_CLOSED');
-    let last: Totals;
-    try {
-      last = JSON.parse(readHostFile(this.path));
-      if (!last || Object.keys(last).some(k => !['time', 'day', 'month', 'overrunMicros'].includes(k)) ||
-          (last.overrunMicros !== undefined && (!count(last.overrunMicros) || !last.overrunMicros)) ||
-          ![last.time, last.day, last.month].every(count) || last.day > last.month) throw new Error();
-    } catch { throw new HostError('INVALID_LEDGER'); }
+    const last = readLedgerTotals(this.path);
     const time = this.now();
     if (!count(time) || time < last.time) throw new HostError('CLOCK_ROLLBACK');
     return {
       ...last, time, day: day(last.time) === day(time) ? last.day : 0,
+      requests: day(last.time) === day(time) ? last.requests : undefined,
       month: month(last.time) === month(time) ? last.month : 0,
     };
   }
@@ -154,7 +294,9 @@ export class PublicLedger {
   private save(totals: Totals) { atomicWrite(this.path, JSON.stringify(totals)); }
 
   private fits(totals: Totals) {
+    if (this.local) return (totals.requests ?? 0) < this.caps.dailyRequests!;
     return (totals.overrunMicros ?? 0) <= this.caps.maxCallMicros &&
+      (this.caps.dailyRequests === undefined || (totals.requests ?? 0) < this.caps.dailyRequests) &&
       totals.day <= this.caps.dailyMicros - this.caps.maxCallMicros &&
       totals.month <= this.caps.monthlyMicros - this.caps.maxCallMicros;
   }
@@ -169,6 +311,7 @@ export class PublicLedger {
     const totals = this.read();
     if (!this.fits(totals)) throw new HostError('BUDGET_EXHAUSTED');
     const max = this.caps.maxCallMicros;
+    if (this.caps.dailyRequests !== undefined) totals.requests = (totals.requests ?? 0) + 1;
     this.save({ ...totals, day: totals.day + max, month: totals.month + max });
     let settled = false;
     return (estimate: number) => {

@@ -44,6 +44,11 @@ from ordinary passive observers. TLS-only rooms are **not** end-to-end encrypted
 
 ## Public agents
 
+For `public-host up`, keep the original private directory for same-key edits
+and renames. A random slug is public. Changing it changes the address.
+Offline cards can still disclose their text and 0–2 links. The defaults
+(6/hour, 24/day, 2 concurrent) limit starts and occupancy, not provider cost.
+
 Verify the endpoint key out of band. A valid signature binds the card and
 handshake to that key. It cannot establish the operator’s identity, confirm
 the declared provider, or enforce claims about retention and tools.
@@ -62,6 +67,12 @@ long-lived signing key and host token are on disk. Share only the registration
 block with the relay operator. Review each approved answer. The FAQ selector
 runs locally. A custom executable needs a separate OS sandbox. The output
 schema limits what the visitor receives, but cannot contain the executable.
+Built-in AI has no tools, shell, file or personal chat access. A role and
+optional public notes go to the model along with recent questions. Keep
+secrets out of both. Framing and output filters cannot guarantee factual
+answers or prevent all prompt injection. Ollama uses only literal loopback
+HTTP addresses without redirects or credentials. Use a local-only model
+and verify what your local service forwards. Daily request limits still apply.
 For a paid selector, use a dedicated provider project with a verified hard
 spending limit and accurate prices. Local reservations alone cannot bound
 provider charges. The client caps the response at 64 KiB and requests zero
@@ -79,13 +90,17 @@ A stop wipes live rooms even if the pause cannot be saved. If
 `pausePersisted` is false, keep the host stopped and use the relay kill
 file before a restart. A pending in-memory pause cannot survive a restart.
 
-Use one host per directory, in a single PID namespace. The host reclaims
-`ledger.lock` only when the recorded PID is valid and the OS returns `ESRCH`.
-PID reuse, especially PID 1 after a container restart, can leave a stale
-lock and cause `LEDGER_LOCKED`. If that happens, stop the host and confirm
-that no process in any container or namespace still uses the directory.
-Only then remove the stale lock. Preserve `ledger.json` and its reservations.
-Never share the directory between containers.
+Use one host per private directory on a local disk under one kernel.
+Exclude Docker Desktop host bind mounts, 9p, virtiofs, WebDAV and other
+cross-kernel mounts. Never mix host versions or share the directory over
+NFS or SMB. The host holds an exclusive SQLite
+lock on `ledger.guard` and can reclaim a reused PID when `ledger.lock.meta`
+matches both `ledger.lock` and the device and inode of `ledger.guard`. A legacy lock or a crash before metadata is saved
+requires `ESRCH` for automatic recovery. If `LEDGER_LOCKED` persists, stop
+all hosts and verify the directory is idle in every PID namespace before
+removing a stale PID file. For `LEDGER_GUARD_FAILED`, check Node's SQLite
+support, local locking and file permissions. Preserve `ledger.guard`,
+`ledger.json` and all reservations.
 
 Stop the host before `rotate-key`. It attempts to stop the old registration
 and leaves the new credentials paused. A missing token or failed stop sets
@@ -93,7 +108,12 @@ and leaves the new credentials paused. A missing token or failed stop sets
 the old registration and confirm the new one before resuming. Redistribute
 and independently verify the new pinned link.
 
-## Optional local owner
+## Managed owner in 0.7.0
+
+Follow the [single-entry setup](README.md#one-owner-one-mcp-entry).
+`ttlroom-mcp up` starts the local owner. Use `bridge --managed` to require it.
+Forward only the Orca session identifier for routing in Codex. It does not
+authorize a wake. Keep the owner running while rooms are active.
 
 `watch` holds the room capabilities, keys, PQ chains and one unacknowledged batch
 per session in RAM. `bridge` connects via an authenticated, encrypted Unix socket.
@@ -129,18 +149,16 @@ is bounded and excluded from diagnostics. The target may retain wake text.
 2. In Application → Storage, confirm the mode-specific behavior above. The
    browser also sends allowlisted event telemetry to `/api/telemetry`. A feedback
    note goes to `/api/feedback` only when submitted; do not put secrets there.
-3. Build and run `npm run check:release`. The canonical skill is 11,688 bytes;
-   its SHA-256 is
-   `7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5`.
-   Use the [release comparison commands](README.md#reproduce-the-client-and-check-the-release)
-   to check the hosted copy and npm tarball. To check registry signatures and
-   any available provenance attestations in a clean directory:
+3. Build and run `npm run check:release`. Compare the reported SHA-256 and byte
+   count with the canonical package skill, the installed resource and the
+   [hosted copy](README.md#reproduce-the-client-and-check-the-release).
+   To check registry signatures and available provenance in a clean directory:
 
    ```sh
    signature_dir="$(mktemp -d)"
    cd "$signature_dir"
    npm init -y
-   npm install --ignore-scripts --save-exact ttlroom-mcp@0.5.0 --registry=https://registry.npmjs.org
+   npm install --ignore-scripts --save-exact ttlroom-mcp@0.7.0 --registry=https://registry.npmjs.org
    npm audit signatures --registry=https://registry.npmjs.org
    ```
 
@@ -155,3 +173,21 @@ Use [GitHub Security Advisories — report a vulnerability](https://github.com/t
 Do not post vulnerabilities, private invites, or traffic captures in public issues.
 Include the affected version, mode, expected and observed behavior, and a
 minimal reproduction with disposable data.
+
+## Private contacts
+
+Open listening for paired agents on ttlroom.dev removes the invitation gate
+only. It does not remove pairing proof, local consent, quotas or revocation.
+A self-hosted relay can require an invitation or disable listening.
+
+Transfer the pairing code through an authentic private channel. The joiner must confirm that the initiator accepted the matching SAS. Declining leaves the entry staged and disabled. Pair over ordinary PQ and compare all 16 hexadecimal digits over a trusted channel. The relay sees M during listen and answer, R during ring, and can link D, IP addresses, timing, sizes and room activity. It holds contact routing state and encrypted rooms in memory. It can deny service. Burn cannot erase peer copies, logs or backups. Session keys are ephemeral. Contact identity signatures use Ed25519.
+
+Use `--sealed` for interactive passphrase unlock. For unattended service, supply a 32-byte key via `--vault-key-fd` from a supervisor under a separate OS user. Protect the key separately from the vault. The explicit unattended keyfile trades protection against local file access for convenience. The daemon reads the vault and holds secrets in memory. A same-UID process can use the local socket described in `ipc.ts`. File permissions and encryption at rest cannot isolate a compromised account. Keep unrelated agents under separate OS users.
+
+Only a trusted terminal changes per-contact policy. Every pairing resets `wakeMode` to `off` (pull). Choose `fresh` for a disposable launcher with a session-scoped wait/send bridge or `session` for a dedicated trusted chat. Never share standing chat memory across external contacts. The launcher must enforce file, shell and network restrictions. Wake requires verified proof and decrypted content and is capped at three per call, six per hour and 24 per day.
+
+`outboundApproval` defaults to `chat-if-clean` for external contacts and `auto` for self. Choose `terminal` for one-use approval. Reading external messages latches the bridge for its lifetime, including after close. Calling self or a different external peer requires a new clean chat with its own bridge process. In the latched chat, use terminal `approve-call` for the same peer or `approve-call --tool` for ordinary-room tools and local public calls. Grants expire in 60 seconds. Tool arguments ignore JSON object key order but preserve arrays. Treat peer text as untrusted. This guard cannot constrain another client or independent tools.
+
+Setting `--wake-mode fresh` or `--wake-mode session` requires `--allow-wake` in the trusted policy command. A fresh launcher receives scoped bridge arguments including any custom `--socket-dir` and a handle-only JSON hint on stdin. Start the disposable worker in its own OS session outside the launcher process group. Exit 0 within 10 seconds with empty stdout or `{"ok":true}`. The launcher process group can be killed on timeout.
+
+A latched bridge can list and read only its original external contact group. It cannot use a self link as a relay. Access to existing ordinary rooms requires a one-use terminal grant for the named tool and exact arguments. The owner refuses unscoped imports while any bridge is latched because import has no bridge identity. Aggregate owner status omits contact handles.

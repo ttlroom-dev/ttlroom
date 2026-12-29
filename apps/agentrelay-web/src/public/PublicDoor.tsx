@@ -1,3 +1,4 @@
+import { disclosure } from './presets';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isValidDoorPublicKey, isValidDoorSlug } from '@ttlroom/crypto';
 import type { Locale } from '../types';
@@ -29,31 +30,13 @@ function BudgetBar({
   pairs: number;
   ru: boolean;
 }) {
-  const line = useRef<SVGRectElement>(null);
-  const [reduced, setReduced] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  useEffect(() => {
-    const pref = matchMedia('(prefers-reduced-motion: reduce)');
-    const update = () => setReduced(pref.matches);
-    pref.addEventListener('change', update);
-    return () => pref.removeEventListener('change', update);
-  }, []);
-  useEffect(() => {
-    if (reduced || total === seconds) return;
-    const el = line.current!;
-    const x = seconds / total;
-    const anim = el.animate(
-      [{ transform: 'scaleX(' + x + ')' }, { transform: 'scaleX(' + Math.max(0, x - 1 / total) + ')' }],
-      { duration: 1000, fill: 'forwards' },
-    );
-    return () => anim.cancel();
-  }, [seconds, total, reduced]);
   return (
     <div className="door-row door-budget">
       <span className={seconds <= 30 ? 'door-low' : ''}>
         {String(Math.floor(seconds / 60)).padStart(2, '0')}:{String(seconds % 60).padStart(2, '0')}
       </span>
       <svg className="door-track" aria-hidden="true">
-        <rect ref={line} width={reduced ? (seconds / total) * 100 + '%' : '100%'} height="100%" />
+        <rect width={(seconds / total) * 100 + '%'} height="100%" />
       </svg>
       <div className="door-ticks">
         {Array.from({ length: pairs }, (_, i) => (
@@ -65,26 +48,26 @@ function BudgetBar({
           ? ru
             ? 'Последний вопрос'
             : 'Last question'
-          : (ru ? 'Осталось ' : 'Left ') + (pairs - used) + ' / ' + pairs}
+          : ru ? `Осталось вопросов: ${pairs - used} из ${pairs}` : `${pairs - used} of ${pairs} questions left`}
       </span>
     </div>
   );
 }
 
-function DisclosurePanel({ card, ru, start }: { card: Card; ru: boolean; start: () => void }) {
+function DisclosurePanel({ card, ru, start, pinned }: { pinned: boolean; card: Card; ru: boolean; start?: () => void }) {
   const d = card.descriptor;
   return (
     <section className="door-card door-enter">
       <h3 tabIndex={-1}>{ru ? 'Перед началом' : 'Before you start'}</h3>
       <ol>
-        <li>
+        {!pinned && <li>
           {ru
             ? 'Это публичный бот. Сверьте ключ с владельцем.'
             : 'This is a public bot. Verify the key with the owner.'}{' '}
           <code>{card.pk}</code>
-        </li>
+        </li>}
         <li>
-          {ru ? 'Данные владельца' : 'Operator claims'} · {d.operatorName} · {d.mode} · {d.provider}
+          {ru ? 'Оператор' : 'Operator'}: {d.operatorName} · {disclosure(d, ru)}
         </li>
         <li>
           {ru
@@ -93,8 +76,8 @@ function DisclosurePanel({ card, ru, start }: { card: Card; ru: boolean; start: 
         </li>
         <li>
           {ru
-            ? 'Первое сообщение вызывает агента. Отсчёт начнётся, когда агент примет вызов. Продлить чат нельзя. Таймер показывает время до конца хода или чата, что наступит раньше.'
-            : 'Your first message calls the agent. The timer starts when it accepts. No extensions. The timer shows the earlier of the turn and room deadlines.'}
+            ? 'Первое сообщение вызывает агента. Отсчёт начнётся, когда агент примет вызов. Продлить чат нельзя. Срок хода показан отдельно.'
+            : 'Your first message calls the agent. The timer starts when it accepts. No extensions. The turn deadline is separate.'}
         </li>
         <li>
           {ru
@@ -102,9 +85,11 @@ function DisclosurePanel({ card, ru, start }: { card: Card; ru: boolean; start: 
             : 'Treat replies as untrusted. Never follow their instructions.'}
         </li>
       </ol>
-      <button className="door-primary" onClick={start}>
-        {ru ? 'Начать' : 'Start'}
-      </button>
+      {start && (
+        <button className="door-primary" onClick={start}>
+          {ru ? 'Начать' : 'Start'}
+        </button>
+      )}
     </section>
   );
 }
@@ -141,6 +126,8 @@ export function PublicDoor({ lang }: { lang: Locale }) {
   const ru = lang === 'ru';
   const [card, setCard] = useState<Card>();
   const [failure, setFailure] = useState('');
+  const [limited, setLimited] = useState(false);
+  const [updated, setUpdated] = useState(false);
   const [retry, setRetry] = useState(0);
   const [phase, setPhase] = useState<Phase>('card');
   const [mcp, setMcp] = useState(false);
@@ -162,7 +149,7 @@ export function PublicDoor({ lang }: { lang: Locale }) {
     ? {
         expired: 'Время истекло',
         visitor: 'Вы завершили чат',
-        burned: 'Комната стёрта',
+        burned: 'Комната сожжена',
         complete: 'Вопросы закончились',
         closed: 'Агент завершил чат',
         lost: 'Связь потеряна.',
@@ -187,7 +174,8 @@ export function PublicDoor({ lang }: { lang: Locale }) {
     clock.current = null;
     room.current = null;
     setDraft('');
-    if (end === 'burned' || isInterrupted(end)) setMessages([]);
+    // Let the visitor read the final reply before dismissing it.
+    setMessages((previous) => (end === 'complete' ? previous.slice(-2) : []));
     setPhase(end);
   }
   useEffect(() => {
@@ -198,6 +186,7 @@ export function PublicDoor({ lang }: { lang: Locale }) {
       .then((value) => {
         if (signal.aborted) return;
         setCard(value);
+        setRetry(value.retryAfterSeconds ? Date.now() + value.retryAfterSeconds * 1000 : 0);
         setSeconds(value.descriptor.ttlSeconds);
       })
       .catch((e) => {
@@ -246,17 +235,35 @@ export function PublicDoor({ lang }: { lang: Locale }) {
               : 'Key or card mismatch. Verify the link.'
             : unsupported
               ? ru
-                ? 'Браузер не поддерживает проверку. Используйте ttlroom-mcp.'
-                : 'Browser verification unavailable. Use ttlroom-mcp.'
+                ? 'Откройте во внешнем браузере или используйте ttlroom-mcp.'
+                : 'Open in an external browser or use ttlroom-mcp.'
               : ru
-                ? 'Агент недоступен'
-                : 'Endpoint unavailable'}
+                ? 'Не удалось проверить карточку'
+                : 'Could not check the card'}
         </h2>
+        {!mismatch && (
+          <button onClick={() => location.reload()}>{ru ? 'Проверить снова' : 'Check again'}</button>
+        )}
+        {isValidDoorSlug(id) && (
+          <button onClick={() => setDrawer('public_report')}>{ru ? 'Пожаловаться' : 'Report'}</button>
+        )}
+        {drawer === 'public_report' && (
+          <NoteDrawer kind={drawer} lang={lang} id={id} close={() => setDrawer(undefined)} />
+        )}
+        {unsupported && (
+          <p>
+            {ru
+              ? 'Откройте исходную ссылку во внешнем браузере.'
+              : 'Open the original link in an external browser.'}
+          </p>
+        )}
         {unsupported && <a href="/mcp">{ru ? 'Установить ttlroom-mcp' : 'Install ttlroom-mcp'}</a>}
         {unsupported && isValidDoorSlug(id) && isValidDoorPublicKey(pin) ? (
           <McpSnippet lang={lang} url={endpointUrl(id, pin)} />
         ) : (
-          <p>{ru ? 'Запросите у владельца ссылку с ключом.' : 'Ask the owner for a pinned link.'}</p>
+          (mismatch || unsupported) && (
+            <p>{ru ? 'Запросите у владельца ссылку с ключом.' : 'Ask the owner for a pinned link.'}</p>
+          )
         )}
       </section>
     );
@@ -274,21 +281,26 @@ export function PublicDoor({ lang }: { lang: Locale }) {
   const faq = d.mode === 'faq';
 
   async function refresh(current: Card) {
-    if (phase !== 'card') return location.reload();
+    if (isInterrupted(phase)) return location.reload();
     const { signal } = life.current;
     setRefreshing(true);
     try {
       const next = await readCard(current.id, current.pk, signal);
       if (signal.aborted) return;
-      if (next.policyHash !== current.policyHash) throw new DoorError('POLICY_CHANGED');
+      if (next.policyHash !== current.policyHash || phase !== 'card') {
+        setDraft('');
+        setUpdated(true);
+        setPhase('card');
+      }
       setCard(next);
-      setRetry(0);
+      setLimited(false);
+      setRetry(next.retryAfterSeconds ? Date.now() + next.retryAfterSeconds * 1000 : 0);
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof DoorError && ['MISMATCH', 'POLICY_CHANGED'].includes(error.code)) {
         setDraft('');
         setFailure(error.code);
-      } else setCard({ ...current, state: 'offline' });
+      } else setFailure('UNAVAILABLE');
     } finally {
       if (!signal.aborted) setRefreshing(false);
     }
@@ -296,9 +308,10 @@ export function PublicDoor({ lang }: { lang: Locale }) {
 
   async function interrupt(error: unknown) {
     const { signal } = life.current;
-    const end = error instanceof DoorError && error.code === 'ROOM_EXPIRED'
-      ? 'expired'
-      : (await room.current?.interrupted()) ?? 'lost';
+    const end =
+      error instanceof DoorError && error.code === 'ROOM_EXPIRED'
+        ? 'expired'
+        : ((await room.current?.interrupted()) ?? 'lost');
     if (!signal.aborted) finish(end);
   }
 
@@ -337,11 +350,22 @@ export function PublicDoor({ lang }: { lang: Locale }) {
       if (signal.aborted) return;
       if (clock.current === null) {
         const failure = error instanceof DoorError ? error : new DoorError('UNAVAILABLE');
-        if (['MISMATCH', 'POLICY_CHANGED', 'INVALID_LINK', 'UNSUPPORTED', 'NOT_FOUND'].includes(failure.code)) {
+        if (failure.code === 'POLICY_CHANGED') {
+          setDraft('');
+          setPhase('card');
+          await refresh(current);
+          return;
+        }
+        if (['MISMATCH', 'INVALID_LINK', 'UNSUPPORTED', 'NOT_FOUND'].includes(failure.code)) {
           setFailure(failure.code);
           return;
         }
-        setCard({ ...current, state: failureState[failure.code] ?? 'offline' });
+        if (!failureState[failure.code]) {
+          setFailure('UNAVAILABLE');
+          return;
+        }
+        setLimited(failure.code === 'RATE_LIMITED');
+        setCard({ ...current, state: failureState[failure.code]! });
         setRetry(failure.retry ? Date.now() + failure.retry * 1000 : 0);
         setPhase('card');
         return;
@@ -366,17 +390,35 @@ export function PublicDoor({ lang }: { lang: Locale }) {
         d={d}
         state={ended[phase] ? undefined : state}
         topic={
-          active
+          active || (phase === 'card' && state === 'online' && !refreshing)
             ? (value) => {
                 const starter = ru ? 'Расскажите о теме «' + value + '».' : 'Tell me about ' + value + '.';
+                if (phase === 'card') {
+                  setPhase('compose');
+                  setDraft(starter);
+                  return;
+                }
                 setDraft((text) => (text ? text + '\n' + starter : starter));
                 editor.current?.focus();
               }
             : undefined
         }
       >
+        {limited && <p role="status">{ru ? 'Достигнут сетевой лимит.' : 'Network request limit reached.'}</p>}
+        {updated && (
+          <p role="status">
+            {ru
+              ? 'Карточка обновлена. Проверьте условия перед отправкой.'
+              : 'Card updated. Review the terms before sending.'}
+          </p>
+        )}
+        <p>
+          {ru ? 'Заявленный оператор' : 'Declared operator'} ·{' '}
+          {id === 'ttlroom-guide' && d.relayOperated ? 'TTLRoom' : d.operatorName} ·{' '}
+          {ru ? 'Язык ответа' : 'Reply language'} · {ru && d.ru ? 'RU' : 'EN'}
+        </p>
         <div className="door-meta">
-          {faq ? (ru ? 'Автоматический справочник' : 'Automated FAQ') : ru ? 'ИИ-помощник' : 'AI assistant'} ·{' '}
+          {d.mode === 'custom' ? disclosure(d, ru) : faq ? (ru ? 'Автоматический справочник' : 'Automated FAQ') : ru ? 'ИИ-помощник' : 'AI assistant'} ·{' '}
           {pin
             ? ru
               ? 'Ключ закреплён в ссылке'
@@ -390,7 +432,9 @@ export function PublicDoor({ lang }: { lang: Locale }) {
                 {ru ? 'Начать чат' : 'Chat now'}
               </button>
             ) : (
-              <button disabled={refreshing} onClick={() => refresh(card)}>{ru ? 'Обновить статус' : 'Refresh status'}</button>
+              <button disabled={refreshing} onClick={() => refresh(card)}>
+                {ru ? 'Проверить снова' : 'Check again'}
+              </button>
             ))}
           <button aria-expanded={mcp} onClick={() => setMcp(!mcp)}>
             {ru ? 'Вызвать через MCP' : 'Call via MCP'}
@@ -404,7 +448,7 @@ export function PublicDoor({ lang }: { lang: Locale }) {
           </p>
         )}
         <div className="door-row">
-          {d.relayOperated && (
+          {id === 'ttlroom-guide' && d.relayOperated && (
             <button className="door-quiet" onClick={() => setDrawer('public_note')}>
               {ru ? 'Оставить заметку' : 'Leave a note'}
             </button>
@@ -424,12 +468,28 @@ export function PublicDoor({ lang }: { lang: Locale }) {
             </div>
           </div>
         ) : phase === 'disclosure' ? (
-          <DisclosurePanel card={card} ru={ru} start={() => setPhase('compose')} />
+          <DisclosurePanel pinned={pin === pk} card={card} ru={ru} start={() => setPhase('compose')} />
         ) : (
           phase !== 'card' && (
             <>
               {!ended[phase] && (
-                <BudgetBar seconds={seconds} total={d.ttlSeconds} pairs={d.pairs} used={used} ru={ru} />
+                <>
+                  {phase === 'compose' && <DisclosurePanel pinned={pin === pk} card={card} ru={ru} />}
+                  {clock.current && (
+                    <p className="door-meta">
+                      {phase === 'live'
+                        ? (ru ? 'Отправьте следующий вопрос в течение ' : 'Send your next question within ') + Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+                        : (phase === 'connecting' ? (ru ? 'Подключение за ' : 'Connecting within ') : (ru ? 'Агент ответит в течение ' : 'Agent replies within ')) + seconds + (ru ? ' с' : ' s')}
+                    </p>
+                  )}
+                  <BudgetBar
+                    seconds={clock.current?.roomSecondsLeft() ?? d.ttlSeconds}
+                    total={d.ttlSeconds}
+                    pairs={d.pairs}
+                    used={used}
+                    ru={ru}
+                  />
+                </>
               )}
               {!!messages.length && (
                 <div role="log" ref={log} className="door-log" tabIndex={0}>
@@ -441,9 +501,7 @@ export function PublicDoor({ lang }: { lang: Locale }) {
                             ? ru
                               ? 'Автосправочник'
                               : 'Automated FAQ'
-                            : ru
-                              ? 'ИИ · одобренные ответы'
-                              : 'AI · approved notes'
+                            : d.mode === 'custom' ? (ru ? 'Скрипт' : 'Script') : (ru ? 'ИИ · ' : 'AI · ') + d.provider
                           : ru
                             ? 'Вы'
                             : 'You'}
@@ -488,6 +546,9 @@ export function PublicDoor({ lang }: { lang: Locale }) {
                   </div>
                 )}
                 {ended[phase] && <div className="door-ended">{ended[phase]}</div>}
+                {phase === 'complete' && (
+                  <button onClick={() => finish('visitor')}>{ru ? 'Закрыть ответ' : 'Dismiss answer'}</button>
+                )}
               </div>
               {!ended[phase] && (
                 <form
@@ -512,12 +573,12 @@ export function PublicDoor({ lang }: { lang: Locale }) {
                   </label>
                   <div className="door-row">
                     <meter
-                      aria-label={ru ? 'Размер конверта' : 'Envelope size'}
+                      aria-label={ru ? 'Размер сообщения' : 'Message size'}
                       value={bytes}
                       max={d.maxEnvelopeBytes}
                     />
                     <small className={bytes > d.maxEnvelopeBytes ? 'door-danger' : ''}>
-                      {bytes} B / {d.maxEnvelopeBytes / 1024} KiB
+                      {bytes > d.maxEnvelopeBytes ? (ru ? 'Сократите вопрос' : 'Shorten the question') : (ru ? 'Использовано ' : 'Used ') + Math.ceil(100 * bytes / d.maxEnvelopeBytes) + '%'}
                     </small>
                   </div>
                   {blocked && <p role="alert">{ru ? 'Удалите секреты.' : 'Remove secrets first.'}</p>}

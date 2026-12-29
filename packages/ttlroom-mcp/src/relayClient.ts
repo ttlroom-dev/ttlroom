@@ -1,3 +1,4 @@
+import { isValidDoorDescriptor, isValidDoorOrigin, type DoorDescriptor } from '@ttlroom/crypto';
 import type {
   PublicEndpoint, PublicGuestRoom, PublicKnock,
   CloseRoomApiResponse,
@@ -16,6 +17,10 @@ import type {
 } from './types.js';
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION } from './types.js';
 
+export interface SignedPublicCard {
+  id: string; pk: string; hostTokenSha256: string; policySig: string; descriptor: DoorDescriptor;
+}
+
 export type FetchLike = typeof fetch;
 export const RELAY_REQUEST_TIMEOUT_MS = 10_000;
 
@@ -33,6 +38,9 @@ export type SafeRelayErrorCode =
   | 'EXTEND_FORBIDDEN'
   | 'INVALID_SIGNATURE'
   | 'CARD_MISMATCH'
+  | 'CARD_DRAINING'
+  | 'CARD_CONFLICT'
+  | 'INVALID_CARD'
   | 'POLL_ACTIVE'
   | 'STORAGE_UNAVAILABLE'
   | 'INVALID_REQUEST'
@@ -81,6 +89,9 @@ const ALLOWED_UPSTREAM_ERRORS: Readonly<Record<string, SafeRelayErrorDescriptor>
   NOT_YOUR_TURN: { code: 'NOT_YOUR_TURN', message: 'Public endpoint request failed (NOT_YOUR_TURN).' },
   EXTEND_FORBIDDEN: { code: 'EXTEND_FORBIDDEN', message: 'Public endpoint request failed (EXTEND_FORBIDDEN).' },
   INVALID_SIGNATURE: { code: 'INVALID_SIGNATURE', message: 'Public endpoint request failed (INVALID_SIGNATURE).' },
+  CARD_DRAINING: { code: 'CARD_DRAINING', message: 'Active chats are finishing. Retry the same update later.' },
+  CARD_CONFLICT: { code: 'CARD_CONFLICT', message: 'Public card revision conflict.' },
+  INVALID_CARD: { code: 'INVALID_CARD', message: 'Public card rejected.' },
   CARD_MISMATCH: { code: 'CARD_MISMATCH', message: 'Public endpoint card mismatch.' },
   POLL_ACTIVE: { code: 'POLL_ACTIVE', message: 'Public endpoint request failed (POLL_ACTIVE).' },
   STORAGE_UNAVAILABLE: { code: 'STORAGE_UNAVAILABLE', message: 'Public endpoint request failed (STORAGE_UNAVAILABLE).' },
@@ -250,7 +261,7 @@ export class RelayHttpError extends Error {
   readonly status: number;
   readonly code: SafeRelayErrorCode;
 
-  constructor(status: number, code: SafeRelayErrorCode, message: string, readonly closeReason?: unknown) {
+  constructor(status: number, code: SafeRelayErrorCode, message: string, readonly closeReason?: unknown, readonly retryAfter = 1) {
     super(message);
     this.name = 'RelayHttpError';
     this.status = status;
@@ -284,7 +295,8 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
     const rawCode =
       errObj && typeof errObj === 'object' && !Array.isArray(errObj) ? errObj.code : undefined;
     const mapped = mapUpstreamHttpError(res.status, rawCode);
-    throw new RelayHttpError(res.status, mapped.code, mapped.message, errObj?.closeReason);
+    throw new RelayHttpError(res.status, mapped.code, mapped.message, errObj?.closeReason,
+      Number(res.headers.get('retry-after')) || 1);
   }
 
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -460,11 +472,23 @@ export class TTLRoomRelayClient {
     return parseJsonOrThrow<CreateRoomApiResponse>(res);
   }
 
+  async contact<T>(origin: string, path: 'listen' | 'ring' | 'answer', body: unknown, signal?: AbortSignal) {
+    const res = await this.request(origin + '/api/contacts/' + path, {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.any([AbortSignal.timeout(35000), ...(signal ? [signal] : [])]),
+    });
+    return parseJsonOrThrow<T>(res);
+  }
+
   async submitPqHandshake(
     origin: string,
     roomId: string,
     token: string,
     guestBundle: PqGuestBundle,
+    proof?: string,
   ): Promise<CompletePqHandshakeApiResponse> {
     const res = await this.request(
       `${origin}/api/rooms/${encodeURIComponent(roomId)}/pq-handshake`,
@@ -477,7 +501,7 @@ export class TTLRoomRelayClient {
           Accept: 'application/json',
           'X-Relay-Token': token,
         },
-        body: JSON.stringify(guestBundle),
+        body: JSON.stringify(proof === undefined ? guestBundle : { bundle: guestBundle, proof }),
       },
     );
     return parseJsonOrThrow<CompletePqHandshakeApiResponse>(res);
@@ -661,14 +685,40 @@ export class TTLRoomRelayClient {
     return parseJsonOrThrow<T>(res);
   }
 
+  suggestPublicSlug(origin: string, token: string) {
+    if (!isValidDoorOrigin(origin) || !/^ttli_[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('INVALID_INVITE');
+    return this.publicRequest<{ id: string }>(origin, 'invites', '/slug', undefined, { token });
+  }
+
+  redeemPublicInvite(origin: string, token: string, card: SignedPublicCard) {
+    const { id, pk, hostTokenSha256, policySig, descriptor } = card;
+    if (!isValidDoorOrigin(origin) || !isValidDoorDescriptor(descriptor) || descriptor.relayOperated !== false ||
+        !/^ttli_[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('INVALID_INVITE');
+    return this.publicRequest<{ id: string; relayOperated: false }>(origin, 'invites', '/redeem', undefined,
+      { token, id, pk, hostTokenSha256, policySig, descriptor });
+  }
+
+  hostUpdateCard(origin: string, token: string, card: SignedPublicCard, previousPolicyHash: string, revision: number, oldId = card.id) {
+    const { id, pk, hostTokenSha256, policySig, descriptor } = card;
+    if (!isValidDoorOrigin(origin) || !isValidDoorDescriptor(descriptor) || descriptor.relayOperated !== false ||
+        !Number.isSafeInteger(revision) || revision < 1) throw new Error('INVALID_CARD_UPDATE');
+    return this.publicRequest<{ revision: number }>(origin, oldId, '/host/card', token,
+      { id, pk, hostTokenSha256, policySig, descriptor, previousPolicyHash, revision });
+  }
+
+  hostConfirmCard(origin: string, id: string, token: string, policyHash: string, revision: number) {
+    if (!isValidDoorOrigin(origin) || !Number.isSafeInteger(revision) || revision < 1) throw new Error('INVALID_CARD_UPDATE');
+    return this.publicRequest<{ revision: number }>(origin, id, '/host/card', token, { confirm: true, revision, policyHash });
+  }
+
   getPublicDescriptor(origin: string, id: string) {
     return this.publicRequest<PublicEndpoint>(origin, id, '');
   }
 
-  knockPublicEndpoint(origin: string, id: string, nonce: string, policyHash: string) {
+  knockPublicEndpoint(origin: string, id: string, nonce: string, policyHash: string, lang: 'en' | 'ru' = 'en') {
     // The relay holds this non-idempotent POST for up to ten seconds.
     return this.publicRequest<PublicGuestRoom>(origin, id, '/knock', undefined,
-      { nonce, policyHash, client: 'mcp', lang: 'en' }, AbortSignal.timeout(15_000));
+      { nonce, policyHash, client: 'mcp', lang }, AbortSignal.timeout(15_000));
   }
 
   hostNextKnock(origin: string, id: string, token: string, signal?: AbortSignal) {
@@ -686,7 +736,7 @@ export class TTLRoomRelayClient {
   }
 
   hostGetStatus(origin: string, id: string, token: string) {
-    return this.publicRequest<{ state: string; paused: boolean; usage: unknown; rooms?: string[] }>(
+    return this.publicRequest<{ state: string; paused: boolean; revision?: number; policyHash?: string; updateLocked?: boolean; usage: unknown; rooms?: string[] }>(
       origin, id, '/host/status', token);
   }
 

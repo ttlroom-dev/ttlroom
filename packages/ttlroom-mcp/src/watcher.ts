@@ -6,14 +6,19 @@ import { zeroPqSessionState } from './pqCrypto.js';
 import { RELAY_REQUEST_TIMEOUT_MS, RelayHttpError, StreamUnavailable, type StreamOptions } from './relayClient.js';
 import { MessageBatch, type TTLRoomToolExecutor, type ToolResult } from './tools.js';
 import {
-  emptyWait, terminalFields, MCP_SERVER_VERSION, UNTRUSTED_PEER_SECURITY_NOTICE,
+  missingSession, emptyWait, terminalFields, MCP_SERVER_VERSION, UNTRUSTED_PEER_SECURITY_NOTICE,
   type Availability, type PollMessagesApiResponse, type RoomSession, type WireE2eeMessage,
 } from './types.js';
 
 export type { Availability } from './types.js';
 
 export interface WatchOptions extends WakeOptions {
+  contactsAllowed?: () => boolean;
   enabled?: boolean;
+  pollOnly?: boolean;
+  onActivity?: () => void;
+  onReceipt?: (id: string, done: boolean) => void;
+  onStop?: () => void;
   heartbeatMs?: number;
   sseFallbackTimeoutMs?: number;
   probeMs?: number;
@@ -22,7 +27,15 @@ export interface WatchOptions extends WakeOptions {
 
 type Transport = 'sse' | 'long_poll' | 'backoff' | 'stopped';
 type Batch = { batchId: string; fromSeq: number; toSeq: number; bytes: Buffer };
-const missing = { ok: false, error: 'SESSION_NOT_FOUND' };
+const missing = missingSession('bridge');
+const stale: ToolResult = { ok: false, error: 'WAKE_CLAIM_CHANGED', nextAction: 'Continue in the chat that claimed notifications.' };
+export interface BridgeContext {
+  generation?: string;
+  bridgeId?: string;
+  sessionHint?: string;
+  waitSignal?: AbortSignal;
+  importing?: boolean;
+}
 
 function validSeq(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
@@ -59,6 +72,8 @@ export class RoomWatcher {
   private lastReceipt?: string;
   private batch?: Batch;
   private activeWaits = 0;
+  private revision = 0;
+  private claimant?: string;
   private ready = false;
   private diagnostic?: string;
   private terminal = false;
@@ -74,6 +89,35 @@ export class RoomWatcher {
     this.wake = new WakeLease(options, () => this.availability(),
       (event, code) => options.log?.({ ...identity, event: 'wake_' + event, code }));
     options.log?.({ ...identity, event: 'session_started' });
+  }
+
+  permits(bridgeId?: string) {
+    return !this.claimant || this.claimant === bridgeId;
+  }
+
+  async claim(context: BridgeContext): Promise<ToolResult> {
+    const { generation, bridgeId, sessionHint } = context;
+    const { sessionHandle } = this.identity;
+    const revision = this.revision;
+    const refused = { ok: false, error: 'WAKE_TARGET_UNKNOWN', wake: 'no_target',
+      nextAction: 'Use manual waits or ask the operator to approve this chat.' };
+    if (!bridgeId || this.session.contact || this.session.publicDoor) return refused;
+    const target = await this.wake.approve(sessionHint);
+    if (!target) return refused;
+    return this.executor.sessionStore.runRoomOperation(this.session.roomId, async () => {
+      if (!this.active()) return this.ended();
+      if (generation !== this.identity.generation) return { ok: false, error: 'GENERATION_MISMATCH' };
+      if (this.terminal || this.diagnostic || this.session.closed || this.session.finalTurnOnly)
+        return { ok: false, error: this.diagnostic ?? 'ROOM_CLOSED' };
+      if (revision !== this.revision || this.session.owner?.watcher !== this ||
+          this.session.owner.sessionHandle !== sessionHandle) return stale;
+      if (!this.wake.transfer(target)) return { ...refused, error: this.wake.status().lastErrorCode ?? 'WAKE_UNAVAILABLE' };
+      this.claimant = bridgeId;
+      this.revision++;
+      this.activeWaits = 0;
+      this.changed();
+      return { ok: true, wakeClaimed: true, sessionHandle };
+    });
   }
 
   start(initialDrain = false) {
@@ -116,6 +160,7 @@ export class RoomWatcher {
   }
 
   stop() {
+    this.options.onStop?.();
     if (!this.lifetime.signal.aborted) this.options.log?.({ ...this.identity, event: 'session_stopped' });
     const stopped = this.wake.stop();
     this.transport = 'stopped';
@@ -143,7 +188,10 @@ export class RoomWatcher {
     if (!this.active() || this.diagnostic) return;
     const waiting = this.activeWaits > 0 || this.changes.size > 0;
     if (this.peer > this.session.lastSeq || this.ready || this.terminal) this.changed();
-    if (!waiting && !this.batch) this.wake.signal();
+    if (!waiting && !this.batch) {
+      if (this.peer > this.session.lastSeq) this.options.onActivity?.();
+      this.wake.signal();
+    }
   }
 
   handshakeEstablished() {
@@ -381,7 +429,7 @@ export class RoomWatcher {
           if (failures) await this.catchUp();
           if (signal.aborted || !this.active()) break;
         }
-        if (!sparse && Date.now() < probeAt) {
+        if (this.options.pollOnly || (!sparse && Date.now() < probeAt)) {
           this.transport = 'long_poll';
           await this.reconcile(25);
           failures = 0;
@@ -419,6 +467,7 @@ export class RoomWatcher {
     // Only contiguous self turns can pass a batch awaiting its receipt.
     this.acknowledged = this.session.lastSeq;
     this.lastReceipt = batchId;
+    this.options.onReceipt?.(batchId, JSON.parse(this.batch.bytes.toString()).some((m: { kind: string }) => m.kind === 'done'));
     this.clearBatch();
     if (!this.activeWaits) this.wake.drained(false);
     if (this.diagnostic) this.eraseKeys();
@@ -428,8 +477,9 @@ export class RoomWatcher {
   }
 
   ack(batchId: string) {
+    const revision = this.revision;
     return this.executor.sessionStore.runRoomOperation(this.session.roomId, async () =>
-      this.active() ? this.receipt(batchId) : missing);
+      revision !== this.revision ? stale : this.active() ? this.receipt(batchId) : missing);
   }
 
   private consume(poll: PollMessagesApiResponse) {
@@ -550,11 +600,12 @@ export class RoomWatcher {
     }
   }
 
-  drain(ackBatchId?: string, signal = this.lifetime.signal) {
-    return this.executor.sessionStore.runRoomOperation(this.session.roomId, () => this.read(ackBatchId, signal));
+  drain(ackBatchId?: string, signal = this.lifetime.signal, revision = this.revision) {
+    return this.executor.sessionStore.runRoomOperation(this.session.roomId, async () => revision === this.revision ? this.read(ackBatchId, signal) : stale);
   }
 
   async wait(seconds: number, ackBatchId?: string): Promise<ToolResult> {
+    const revision = this.revision;
     this.activeWaits++;
     this.wake.beginDrain();
     let successful = false;
@@ -571,12 +622,13 @@ export class RoomWatcher {
       }, 50_000);
     });
     try {
-      const result = await Promise.race([this.waitForInput(seconds, ackBatchId, signal, end), timeout]);
+      const result = await Promise.race([this.waitForInput(seconds, ackBatchId, signal, end, revision), timeout]);
+      if (revision !== this.revision) return stale;
       successful = result.ok === true;
       return result;
     } finally {
       clearTimeout(timer!);
-      if (--this.activeWaits === 0) {
+      if (revision === this.revision && --this.activeWaits === 0) {
         if (successful) {
           this.wake.drained(!!this.batch);
           if (!this.batch) this.signal();
@@ -589,13 +641,14 @@ export class RoomWatcher {
     }
   }
 
-  private async waitForInput(seconds: number, ackBatchId: string | undefined, signal: AbortSignal, end: number): Promise<ToolResult> {
+  private async waitForInput(seconds: number, ackBatchId: string | undefined, signal: AbortSignal, end: number, revision: number): Promise<ToolResult> {
     const wasPending = this.session.pq?.handshakeState === 'awaiting_guest' || this.ready;
-    const first = await this.drain(ackBatchId, signal);
+    const first = await this.drain(ackBatchId, signal, revision);
+    if (revision !== this.revision) return stale;
     if (!this.active()) return this.ended();
     if (!first.ok || first.batchId || first.terminal || signal.aborted ||
         (wasPending && first.pqHandshakeState === 'established')) return first;
-    if (this.diagnostic || this.peer > this.session.lastSeq || this.terminal || this.ready) return this.drain(undefined, signal);
+    if (this.diagnostic || this.peer > this.session.lastSeq || this.terminal || this.ready) return this.drain(undefined, signal, revision);
     await new Promise<void>(resolve => {
       const finish = () => {
         clearTimeout(timer);
@@ -611,7 +664,7 @@ export class RoomWatcher {
       this.changes.add(finish);
       signal.addEventListener('abort', finish, { once: true });
     });
-    const result = await this.drain(undefined, signal);
+    const result = await this.drain(undefined, signal, revision);
     if (result.ok && !result.terminal && !result.batchId && !(wasPending && result.pqHandshakeState === 'established')) {
       return { ...result, ...emptyWait };
     }

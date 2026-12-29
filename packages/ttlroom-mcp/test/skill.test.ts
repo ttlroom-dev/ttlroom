@@ -1,3 +1,4 @@
+import { version as packageVersion } from '../package.json';
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,15 +11,15 @@ import { dispatchCliArgs } from '../src/installSkill';
 import { MCP_SERVER_NAME, MCP_SERVER_VERSION, TTLRoomMcpServer } from '../src/mcp';
 import {
   CANONICAL_SKILL_MD,
-  CURSOR_SKILL_MDC,
+
   MCP_HANDOFF_PROMPT_NAME,
   MCP_SERVER_INSTRUCTIONS,
   MCP_SKILL_RESOURCE_URI,
 } from '../src/skill';
 
-const CANONICAL_SKILL_BYTES = 11688;
+const CANONICAL_SKILL_BYTES = 9363;
 const CANONICAL_SKILL_SHA256 =
-  '7b5529adff339da30f431784bd6e0ab5746fd8eea921e728c2ea3261ff19dec5';
+  '92656a2a52f9fdd820dbcddb007b42c33395f6cb31fd6014cbf1014bab63d88e';
 
 const tempDirs: string[] = [];
 
@@ -101,6 +102,11 @@ describe('ttlroom-mcp bundled skill MCP protocol (instructions, resources, promp
     expect(instructions).toContain('RAM-only burn handle after `done`');
     expect(instructions).toContain('terminal `ROOM_CLOSED` for host and guest');
     expect(instructions).toContain(MCP_SKILL_RESOURCE_URI);
+  });
+
+  it('keeps the canonical source byte-identical to the compact runtime resource', () => {
+    expect(fs.readFileSync(new URL('../SKILL.md', import.meta.url), 'utf8')).toBe(CANONICAL_SKILL_MD);
+    expect(Buffer.byteLength(CANONICAL_SKILL_MD)).toBeLessThanOrEqual(10_000);
   });
 
   it('serves ttlroom://skill from embedded bytes with zero filesystem reads and rejects unknown URIs with -32602', async () => {
@@ -246,7 +252,7 @@ describe('ttlroom-mcp bundled skill MCP protocol (instructions, resources, promp
       };
     };
     const topicText = withTopicResp.result.messages[0]!.content.text;
-    expect(topicText).toContain('Task topic: API schema syncv2');
+    expect(topicText).toContain('Task topic: "API schema syncv2"');
     expect(topicText).not.toContain('\x00');
     expect(topicText).not.toContain('\x07');
 
@@ -335,7 +341,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     for (const flag of ['--version', '-v']) {
       const res = runDispatch([flag]);
       expect(res.exitCode).toBe(0);
-      expect(res.stdout.join('\n')).toBe(`${MCP_SERVER_NAME} ${MCP_SERVER_VERSION}`);
+      expect(res.stdout.join('\n')).toBe(`${MCP_SERVER_NAME} ${packageVersion}`);
       expect(res.stderr).toEqual([]);
     }
 
@@ -374,114 +380,50 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     expect(fs.readdirSync(homeDir)).toEqual([]);
   });
 
-  it('installs claude, codex, cursor, all, and omitted-client default correctly and honors --dry-run', () => {
-    const homeDir = makeTempDir('ttlroom-home-');
-    const cwdDir = makeTempDir('ttlroom-cwd-');
-
-    // --dry-run creates nothing
-    const dryRun = runDispatch(['install-skill', '--client', 'all', '--home', homeDir, '--cwd', cwdDir, '--dry-run']);
-    expect(dryRun.exitCode).toBe(0);
-    expect(dryRun.stdout.join('\n')).toContain('would create');
-    expect(fs.readdirSync(homeDir)).toEqual([]);
-    expect(fs.readdirSync(cwdDir)).toEqual([]);
-
-    // Default (omitted --client) installs both claude and codex, NOT cursor
-    const defaultRun = runDispatch(['install-skill', '--home', homeDir, '--cwd', cwdDir]);
-    expect(defaultRun.exitCode).toBe(0);
-
-    const claudePath = path.join(homeDir, '.claude', 'skills', 'ttlroom', 'SKILL.md');
-    const codexPath = path.join(homeDir, '.codex', 'skills', 'ttlroom', 'SKILL.md');
-    const cursorPath = path.join(cwdDir, '.cursor', 'rules', 'ttlroom.mdc');
-
-    expect(fs.readFileSync(claudePath, 'utf8')).toBe(CANONICAL_SKILL_MD);
-    expect(fs.readFileSync(codexPath, 'utf8')).toBe(CANONICAL_SKILL_MD);
-    expect(fs.existsSync(cursorPath)).toBe(false);
-    expect(fs.lstatSync(claudePath).mode & 0o777).toBe(0o644);
-    expect(fs.lstatSync(codexPath).mode & 0o777).toBe(0o644);
-
-    // Idempotent re-run reports unchanged and exits 0
-    const rerun = runDispatch(['install-skill', '--home', homeDir, '--cwd', cwdDir]);
-    expect(rerun.exitCode).toBe(0);
-    expect(rerun.stdout.every((line) => line.includes('unchanged'))).toBe(true);
-
-    // --client cursor writes .cursor/rules/ttlroom.mdc with valid frontmatter + CANONICAL_SKILL_MD
-    const cursorRun = runDispatch(['install-skill', '--client', 'cursor', '--cwd', cwdDir]);
-    expect(cursorRun.exitCode).toBe(0);
-    const mdcContent = fs.readFileSync(cursorPath, 'utf8');
-    expect(mdcContent).toBe(CURSOR_SKILL_MDC);
-    expect(mdcContent.startsWith('---\ndescription:')).toBe(true);
-    expect(mdcContent).toContain('alwaysApply: false');
-    expect(mdcContent).toContain(CANONICAL_SKILL_MD);
-    expect(fs.lstatSync(cursorPath).mode & 0o777).toBe(0o644);
-
-    // --client all on fresh dirs installs all 3
-    const freshHome = makeTempDir('ttlroom-all-home-');
-    const freshCwd = makeTempDir('ttlroom-all-cwd-');
-    const allRun = runDispatch(['install-skill', '--client', 'all', '--home', freshHome, '--cwd', freshCwd]);
-    expect(allRun.exitCode).toBe(0);
-    expect(fs.readFileSync(path.join(freshHome, '.claude', 'skills', 'ttlroom', 'SKILL.md'), 'utf8')).toBe(
-      CANONICAL_SKILL_MD,
-    );
-    expect(fs.readFileSync(path.join(freshHome, '.codex', 'skills', 'ttlroom', 'SKILL.md'), 'utf8')).toBe(
-      CANONICAL_SKILL_MD,
-    );
-    expect(fs.readFileSync(path.join(freshCwd, '.cursor', 'rules', 'ttlroom.mdc'), 'utf8')).toBe(
-      CURSOR_SKILL_MDC,
-    );
+  it('installs one selected client, honors dry-run and reruns safely', () => {
+    const home = makeTempDir('ttlroom-home-');
+    const args = ['install-skill', '--client', 'codex', '--home', home];
+    expect(runDispatch([...args, '--dry-run']).exitCode).toBe(0);
+    expect(fs.readdirSync(home)).toEqual([]);
+    expect(runDispatch(args).exitCode).toBe(0);
+    expect(runDispatch(args).exitCode).toBe(0);
+    expect(fs.readdirSync(home)).toEqual(['.codex']);
+    expect(fs.readFileSync(path.join(home, '.codex/skills/ttlroom/SKILL.md'), 'utf8')).toBe(CANONICAL_SKILL_MD);
   });
 
-  it('refuses to overwrite modified files without --force (atomically across targets) and overwrites with --force', () => {
-    const homeDir = makeTempDir('ttlroom-conflict-');
-    const codexDir = path.join(homeDir, '.codex', 'skills', 'ttlroom');
-    const codexPath = path.join(codexDir, 'SKILL.md');
-    const claudePath = path.join(homeDir, '.claude', 'skills', 'ttlroom', 'SKILL.md');
-
-    fs.mkdirSync(codexDir, { recursive: true });
-    fs.writeFileSync(codexPath, '# custom user skill edits\n', 'utf8');
-
-    // Default install (claude + codex) fails closed on codex conflict AND does NOT partially create claude
-    const conflictRun = runDispatch(['install-skill', '--home', homeDir]);
-    expect(conflictRun.exitCode).toBe(1);
-    expect(conflictRun.stderr.join('\n')).toContain('CONFLICT');
-    expect(fs.readFileSync(codexPath, 'utf8')).toBe('# custom user skill edits\n');
-    expect(fs.existsSync(claudePath)).toBe(false);
-
-    // --dry-run --force reports would overwrite without modifying disk
-    const dryForce = runDispatch(['install-skill', '--client', 'codex', '--home', homeDir, '--dry-run', '--force']);
-    expect(dryForce.exitCode).toBe(0);
-    expect(dryForce.stdout.join('\n')).toContain('would overwrite');
-    expect(fs.readFileSync(codexPath, 'utf8')).toBe('# custom user skill edits\n');
-
-    // --force overwrites modified file cleanly
-    const forceRun = runDispatch(['install-skill', '--home', homeDir, '--force']);
-    expect(forceRun.exitCode).toBe(0);
-    expect(fs.readFileSync(codexPath, 'utf8')).toBe(CANONICAL_SKILL_MD);
-    expect(fs.readFileSync(claudePath, 'utf8')).toBe(CANONICAL_SKILL_MD);
+  it('preserves user edits and refuses force', () => {
+    const home = makeTempDir('ttlroom-conflict-');
+    const args = ['install-skill', '--client', 'codex', '--home', home];
+    expect(runDispatch(args).exitCode).toBe(0);
+    const file = path.join(home, '.codex/skills/ttlroom/SKILL.md');
+    fs.writeFileSync(file, 'edited');
+    expect(runDispatch(args).stderr.join(' ')).toContain('CONFLICT');
+    expect(runDispatch([...args, '--force']).exitCode).toBe(1);
+    expect(fs.readFileSync(file, 'utf8')).toBe('edited');
   });
 
-  it('installs only the canonical skill in an explicit --path directory', () => {
-    const customDir = makeTempDir('ttlroom-install-custom-');
-    expect(runDispatch(['install-skill', '--path', customDir]).exitCode).toBe(0);
-    expect(fs.readdirSync(customDir)).toEqual(['SKILL.md']);
-    expect(fs.readFileSync(path.join(customDir, 'SKILL.md'), 'utf8')).toBe(CANONICAL_SKILL_MD);
-    expect(runDispatch(['install-skill', '--path', customDir, '--client', 'claude']).exitCode).toBe(1);
+  it('rejects ambiguous and custom destinations before writing', () => {
+    const home = makeTempDir('ttlroom-custom-');
+    for (const flags of [[], ['--client', 'all'], ['--client', 'codex', '--path', home]])
+      expect(runDispatch(['install-skill', '--home', home, ...flags]).exitCode).toBe(1);
+    expect(fs.readdirSync(home)).toEqual([]);
   });
 
   it('preserves a destination created after planning and cleans up the temp file without --force', () => {
     const customDir = makeTempDir('ttlroom-install-race-');
-    const dest = path.join(customDir, 'SKILL.md');
+    const dest = path.join(customDir, '.codex/skills/ttlroom/SKILL.md');
     const originalLink = fs.linkSync;
     const link = vi.spyOn(fs, 'linkSync').mockImplementation((tmpPath, destPath) => {
       fs.writeFileSync(destPath, 'created by another installer', { flag: 'wx' });
       originalLink(tmpPath, destPath);
     });
     try {
-      const result = runDispatch(['install-skill', '--path', customDir]);
+      const result = runDispatch(['install-skill', '--client', 'codex', '--home', customDir]);
       expect(result.exitCode).toBe(1);
       expect(result.stderr.join('\n')).toContain('CONFLICT');
       expect(link).toHaveBeenCalledTimes(1);
       expect(fs.readFileSync(dest, 'utf8')).toBe('created by another installer');
-      expect(fs.readdirSync(customDir)).toEqual(['SKILL.md']);
+      expect(fs.readdirSync(path.dirname(dest))).toEqual(['SKILL.md']);
     } finally {
       link.mockRestore();
     }
@@ -493,13 +435,13 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     const secretTarget = path.join(outsideDir, 'sensitive.txt');
     fs.writeFileSync(secretTarget, 'DO_NOT_TOUCH', 'utf8');
 
-    const skillDir = path.join(homeDir, '.claude', 'skills', 'ttlroom');
+    const skillDir = path.join(homeDir, '.codex', 'skills', 'ttlroom');
     const skillLeaf = path.join(skillDir, 'SKILL.md');
     fs.mkdirSync(skillDir, { recursive: true });
 
     // 1. Symlink pointing to an existing outside file (even with --force!)
     fs.symlinkSync(secretTarget, skillLeaf);
-    const res1 = runDispatch(['install-skill', '--client', 'claude', '--home', homeDir, '--force']);
+    const res1 = runDispatch(['install-skill', '--client', 'codex', '--home', homeDir]);
     expect(res1.exitCode).toBe(1);
     expect(res1.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.readFileSync(secretTarget, 'utf8')).toBe('DO_NOT_TOUCH');
@@ -509,7 +451,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     fs.unlinkSync(skillLeaf);
     const danglingTarget = path.join(outsideDir, 'nonexistent.md');
     fs.symlinkSync(danglingTarget, skillLeaf);
-    const res2 = runDispatch(['install-skill', '--client', 'claude', '--home', homeDir, '--force']);
+    const res2 = runDispatch(['install-skill', '--client', 'codex', '--home', homeDir]);
     expect(res2.exitCode).toBe(1);
     expect(res2.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.existsSync(danglingTarget)).toBe(false);
@@ -517,7 +459,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     // 3. Directory sitting at leaf path
     fs.unlinkSync(skillLeaf);
     fs.mkdirSync(skillLeaf);
-    const res3 = runDispatch(['install-skill', '--client', 'claude', '--home', homeDir, '--force']);
+    const res3 = runDispatch(['install-skill', '--client', 'codex', '--home', homeDir]);
     expect(res3.exitCode).toBe(1);
     expect(res3.stderr.join('\n')).toContain('NOT_REGULAR_FILE');
   });
@@ -525,19 +467,19 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
   it('fails closed on symlinked parent directories at every nesting level (and symlinked --home / ancestor)', () => {
     const outsideDir = makeTempDir('ttlroom-parent-outside-');
 
-    // Case 1: <home>/.claude is a symlink
+    // Case 1: <home>/.codex is a symlink
     const home1 = makeTempDir('ttlroom-parent-1-');
-    fs.symlinkSync(outsideDir, path.join(home1, '.claude'));
-    const res1 = runDispatch(['install-skill', '--client', 'claude', '--home', home1, '--force']);
+    fs.symlinkSync(outsideDir, path.join(home1, '.codex'));
+    const res1 = runDispatch(['install-skill', '--client', 'codex', '--home', home1]);
     expect(res1.exitCode).toBe(1);
     expect(res1.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.readdirSync(outsideDir)).toEqual([]);
 
-    // Case 2: <home>/.claude/skills is a symlink
+    // Case 2: <home>/.codex/skills is a symlink
     const home2 = makeTempDir('ttlroom-parent-2-');
-    fs.mkdirSync(path.join(home2, '.claude'));
-    fs.symlinkSync(outsideDir, path.join(home2, '.claude', 'skills'));
-    const res2 = runDispatch(['install-skill', '--client', 'claude', '--home', home2, '--force']);
+    fs.mkdirSync(path.join(home2, '.codex'));
+    fs.symlinkSync(outsideDir, path.join(home2, '.codex', 'skills'));
+    const res2 = runDispatch(['install-skill', '--client', 'codex', '--home', home2]);
     expect(res2.exitCode).toBe(1);
     expect(res2.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.readdirSync(outsideDir)).toEqual([]);
@@ -546,7 +488,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     const cwd3 = makeTempDir('ttlroom-parent-3-');
     fs.mkdirSync(path.join(cwd3, '.cursor'));
     fs.symlinkSync(outsideDir, path.join(cwd3, '.cursor', 'rules'));
-    const res3 = runDispatch(['install-skill', '--client', 'cursor', '--cwd', cwd3, '--force']);
+    const res3 = runDispatch(['install-skill', '--client', 'cursor', '--cwd', cwd3]);
     expect(res3.exitCode).toBe(1);
     expect(res3.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.readdirSync(outsideDir)).toEqual([]);
@@ -555,7 +497,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     const wrapper = makeTempDir('ttlroom-parent-4-');
     const symlinkedHome = path.join(wrapper, 'home-link');
     fs.symlinkSync(outsideDir, symlinkedHome);
-    const res4 = runDispatch(['install-skill', '--client', 'claude', '--home', symlinkedHome]);
+    const res4 = runDispatch(['install-skill', '--client', 'codex', '--home', symlinkedHome]);
     expect(res4.exitCode).toBe(1);
     expect(res4.stderr.join('\n')).toContain('SYMLINK_REJECTED');
     expect(fs.readdirSync(outsideDir)).toEqual([]);
@@ -566,7 +508,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
     const res5 = runDispatch([
       'install-skill',
       '--client',
-      'claude',
+      'codex',
       '--home',
       path.join(symlinkedHome, 'subhome'),
     ]);
@@ -589,26 +531,14 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
 
     const verProc = spawnSync(process.execPath, [cliPath, '--version'], { encoding: 'utf8' });
     expect(verProc.status).toBe(0);
-    expect(verProc.stdout.trim()).toBe(`${MCP_SERVER_NAME} ${MCP_SERVER_VERSION}`);
+    expect(verProc.stdout.trim()).toBe(`${MCP_SERVER_NAME} ${packageVersion}`);
 
     // 1b. Subprocess install-skill end-to-end in isolated temp dirs
     const cliHome = makeTempDir('ttlroom-cli-e2e-home-');
-    const cliCwd = makeTempDir('ttlroom-cli-e2e-cwd-');
-    const cliInstall = spawnSync(
-      process.execPath,
-      [cliPath, 'install-skill', '--client', 'all', '--home', cliHome, '--cwd', cliCwd],
-      { encoding: 'utf8' },
-    );
+    const cliInstall = spawnSync(process.execPath,
+      [cliPath, 'install-skill', '--client', 'codex', '--home', cliHome], { encoding: 'utf8' });
     expect(cliInstall.status).toBe(0);
-    expect(
-      fs.readFileSync(path.join(cliHome, '.claude', 'skills', 'ttlroom', 'SKILL.md'), 'utf8'),
-    ).toBe(CANONICAL_SKILL_MD);
-    expect(
-      fs.readFileSync(path.join(cliHome, '.codex', 'skills', 'ttlroom', 'SKILL.md'), 'utf8'),
-    ).toBe(CANONICAL_SKILL_MD);
-    expect(fs.readFileSync(path.join(cliCwd, '.cursor', 'rules', 'ttlroom.mdc'), 'utf8')).toBe(
-      CURSOR_SKILL_MDC,
-    );
+    expect(fs.readFileSync(path.join(cliHome, '.codex/skills/ttlroom/SKILL.md'), 'utf8')).toBe(CANONICAL_SKILL_MD);
 
     // 2. Subprocess normal stdio run with empty temp HOME and cwd MUST NOT create any files/dirs
     const isolatedHome = makeTempDir('ttlroom-stdio-home-');
@@ -659,7 +589,7 @@ describe('ttlroom-mcp install-skill CLI & filesystem safety', () => {
       const promptMsg = JSON.parse(await nextLine()) as {
         result: { messages: Array<{ content: { text: string } }> };
       };
-      expect(promptMsg.result.messages[0]!.content.text).toContain('Task topic: wave-43a');
+      expect(promptMsg.result.messages[0]!.content.text).toContain('Task topic: "wave-43a"');
     } finally {
       child.stdin.end();
       const exitCode = await new Promise<number | null>((resolve) => {

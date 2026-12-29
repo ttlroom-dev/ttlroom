@@ -1,6 +1,6 @@
 {
   "name": "ttlroom-mcp",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "description": "Zero-knowledge ephemeral E2EE MCP stdio server for agent-to-agent handoffs via TTLRoom",
   "homepage": "https://ttlroom.dev",
   "repository": {
@@ -15,7 +15,7 @@
   "private": false,
   "license": "SEE LICENSE IN LICENSE",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=24.7.0"
   },
   "bin": {
     "ttlroom-mcp": "dist/cli.mjs"
@@ -24,13 +24,14 @@
     "dist/cli.mjs",
     "examples/endpoint.example.json",
     "examples/responder.mjs",
+    "examples/starter/",
     "SKILL.md",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node24 --external:node:* --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
+    "build": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node18 --external:node:* --banner:js=\"#!/usr/bin/env node\" --outfile=dist/cli.mjs",
     "prepublishOnly": "npm --prefix ../ttlroom-crypto run build && npm run build && node -e \"const assert = require('node:assert/strict'); const { execFileSync } = require('node:child_process'); const pkg = require('./package.json'); const actual = execFileSync(process.execPath, ['dist/cli.mjs', '--version'], { encoding: 'utf8', timeout: 10000 }); assert.equal(actual, 'ttlroom-mcp ' + pkg.version + '\\n', 'Built CLI version must match package.json');\"",
     "test": "vitest run test/"
   },

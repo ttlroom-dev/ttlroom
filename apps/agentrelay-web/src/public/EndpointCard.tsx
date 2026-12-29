@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import type { DoorDescriptor } from '@ttlroom/crypto';
 import type { Locale } from '../types';
 import { copyToClipboard } from '../clipboard';
+import { callPrompt } from './botPrompts';
 import type { Availability } from './doorClient';
 
 export function Lock() {
@@ -52,6 +53,12 @@ export function CopyBlock({ text, lang }: { text: string; lang: Locale }) {
       return () => clearTimeout(timer);
     }
   }, [result]);
+  if (text.length > 1000)
+    return (
+      <p role="alert">
+        {ru ? 'Больше 1000 знаков. Сократите текст.' : 'Over 1,000 characters. Shorten the text.'}
+      </p>
+    );
   return (
     <div className="door-copy">
       <code>{text}</code>
@@ -87,7 +94,7 @@ export function McpSnippet({ url, lang }: { url: string; lang: Locale }) {
           ? 'Сверьте ключ с владельцем. Сначала запросите карточку. Подтвердите текст перед отправкой.'
           : 'Check the key with the owner. Request a preview first. Approve the message before sending.'}
       </p>
-      <CopyBlock lang={lang} text={'ttlroom_call(' + JSON.stringify({ endpointUrl: url }) + ')'} />
+      <CopyBlock lang={lang} text={callPrompt(url, lang)} />
     </>
   );
 }

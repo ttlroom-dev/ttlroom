@@ -67,7 +67,7 @@ body:has(.door) {
   background: var(--ttl-surface);
   border: 1px solid var(--ttl-muted-light);
   border-radius: 999px;
-  min-height: 42px;
+  min-height: 44px;
   min-width: 42px;
   padding: 9px 17px;
   cursor: pointer;
@@ -193,7 +193,7 @@ body:has(.door) {
   border: 1px solid var(--ttl-hairline-strong);
 }
 .door .door-topics :is(span, button) {
-  min-height: 42px;
+  min-height: 44px;
   padding: 6px 12px;
   line-height: 1.4;
   font-weight: 500;
@@ -458,7 +458,7 @@ body:has(.door) {
 .door label.door-option {
   flex-direction: row;
   align-items: center;
-  min-height: 42px;
+  min-height: 44px;
 }
 .door-option input {
   width: 18px;
@@ -637,7 +637,6 @@ body:has(.door) {
     gap: 16px;
   }
   .door-grid aside {
-    order: -1;
     position: static;
   }
   .door-drawer {
@@ -673,3 +672,13 @@ body:has(.door) {
     scroll-behavior: auto !important;
   }
 }
+
+.door-studio :is(aside, section, label, fieldset, details, .door-copy),
+.door-chat :is(section, .door-copy) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.door-copy code { white-space: pre-wrap; }
+.door-create { display: block; margin: 24px auto; text-align: center; }
+.door-studio summary { cursor: pointer; padding-block: 12px; }
+.door-studio button[aria-pressed=true] { font-weight: 650; }

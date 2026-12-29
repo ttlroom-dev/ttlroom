@@ -180,12 +180,13 @@ it('persists pause and resume and scopes single-room versus all-room burn', asyn
   expect(calls).toEqual([{ action: 'pause' }, { action: 'resume' }, { action: 'burn', roomId }, { action: 'stop' }]);
 });
 
-it.each(['failed selector', 'blocked reply', 'tariff overrun'])('handles %s without leaving rooms open', async scenario => {
+it.each(['failed selector', 'blocked reply', 'tariff overrun', '401', '403', '400', '404'])('handles %s without leaving rooms open', async scenario => {
   const path = join(base, 'config.json');
-  const paid = scenario === 'tariff overrun';
+  const paid = ['tariff overrun', '401', '403', '400', '404'].includes(scenario);
+  const repeated = scenario === '400' || scenario === '404';
   const custom = paid ? {
     ...config, descriptor: { ...config.descriptor, mode: 'api' as const, provider: 'Google' },
-    api: { provider: 'Google', model: 'test', inputMicrosPerMillion: 10000, outputMicrosPerMillion: 20000,
+    api: { provider: 'Google', model: 'test', inputMicrosPerMillion: 5000, outputMicrosPerMillion: 20000,
       maxCallMicros: 100, dailyMicros: 400, monthlyMicros: 400 },
   } : { ...config, descriptor: { ...config.descriptor, mode: 'custom' as const, provider: 'Local' } };
   writeFileSync(path, JSON.stringify(custom));
@@ -195,7 +196,8 @@ it.each(['failed selector', 'blocked reply', 'tariff overrun'])('handles %s with
   if (paid) {
     writeFileSync(join(dir, 'provider.key'), 'fake', { mode: 0o600 });
     vi.stubEnv('TTLROOM_PROVIDER_HARD_CAP_CONFIRMED', '1');
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json({
+    if (repeated) vi.mocked(fetch).mockImplementation(async () => new Response(null, { status: Number(scenario) }));
+    else vi.mocked(fetch).mockResolvedValueOnce(scenario !== 'tariff overrun' ? new Response(null, { status: Number(scenario) }) : Response.json({
       candidates: [{ content: { parts: [{ text: JSON.stringify({ intent: 'answer', factIds: ['books'] }) }] } }],
       usageMetadata: { promptTokenCount: 100, totalTokenCount: 6100 },
     }));
@@ -207,7 +209,7 @@ it.each(['failed selector', 'blocked reply', 'tariff overrun'])('handles %s with
   let release: () => void;
   vi.spyOn(relay, 'hostNextKnock').mockImplementation(async (_origin, _id, _token, signal) => {
     await done;
-    if (next === (paid ? 1 : 3)) {
+    if (next === (paid && !repeated ? 1 : 3)) {
       if (!signal?.aborted) await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve()));
       return { knocks: [] };
     }
@@ -227,7 +229,7 @@ it.each(['failed selector', 'blocked reply', 'tariff overrun'])('handles %s with
     roomId, status: 'open', wiped: false, closeReason: null, role: 'host', hostConnected: true, guestConnected: true,
     remainingSeconds: 200, remainingTurns: 15, lastSeq: 1, pqGuestBundle: guest.pqGuestBundle,
     messages: [{ seq: 1, role: 'guest', createdAt: new Date().toISOString(), ...encryptPqRatchetPayload(guest.ratchet,
-      { roomId, senderRole: 'guest', payload: { text: 'books', agentLabel: '', kind: 'msg' } }) }],
+      { roomId, senderRole: 'guest', payload: { text: 'reading', agentLabel: '', kind: 'msg' } }) }],
   }));
   const replies: string[] = [];
   vi.spyOn(relay, 'postPqE2eeMessage').mockImplementation(async (_, roomId, _token, envelope) => {
@@ -253,19 +255,33 @@ it.each(['failed selector', 'blocked reply', 'tariff overrun'])('handles %s with
   }
   const control = vi.spyOn(relay, 'hostControl').mockResolvedValue({ paused: true });
   await expect(run('run', '--selector', paid ? 'builtin:api' : 'exec:' + selector)).rejects.toThrow('RESPONDER_PAUSED');
-  expect(replies).toEqual(Array(paid ? 1 : 3).fill('Temporarily unavailable.'));
-  if (paid) {
+  expect(replies).toEqual(repeated ? ['I have no approved answer for that.', 'I have no approved answer for that.',
+    'Temporarily unavailable.'] : Array(paid ? 1 : 3).fill('Temporarily unavailable.'));
+  if (repeated) {
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(readFileSync(join(dir, 'provider.stats.json'), 'utf8'))).toEqual({
+      counts: { ['HTTP_' + scenario]: 3 }, last: 'HTTP_' + scenario,
+    });
+  } else if (paid) {
     expect(fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8'))).toMatchObject({ day: 121, month: 121 });
+    expect(JSON.parse(readFileSync(join(dir, 'ledger.json'), 'utf8'))).toMatchObject(scenario === 'tariff overrun' ? { day: 121, month: 121 } : { day: 100, month: 100 });
   }
   expect(control).toHaveBeenCalledWith(origin, config.id, expect.any(String), 'pause');
   expect(JSON.parse(readFileSync(join(dir, 'endpoint.state.json'), 'utf8')).paused).toBe(true);
 });
 
-it('blocks paid startup by default and declines exhausted budgets before host acceptance', async () => {
+it('rejects a topic chip without a matching fact during simulation', async () => {
+  const path = join(base, 'unmatched.json');
+  const en = { ...config.descriptor.en, topics: ['Missing topic', 'Books'] };
+  writeFileSync(path, JSON.stringify({ ...config, descriptor: { ...config.descriptor, en } }));
+  await run('init', '--config', path);
+  await expect(run('test')).rejects.toThrow('SIMULATION_FAQ_MISMATCH');
+});
+
+it('blocks paid startup by default and accepts knocks with exhausted budgets', async () => {
   const path = join(base, 'paid.json');
   const paid = { ...config, descriptor: { ...config.descriptor, mode: 'api' as const, provider: 'Google' },
-    api: { provider: 'Google', model: 'test', inputMicrosPerMillion: 10000, outputMicrosPerMillion: 20000,
+    api: { provider: 'Google', model: 'test', inputMicrosPerMillion: 5000, outputMicrosPerMillion: 20000,
       maxCallMicros: 100, dailyMicros: 100, monthlyMicros: 100 } };
   writeFileSync(path, JSON.stringify(paid));
   await run('init', '--config', path);
@@ -285,10 +301,10 @@ it('blocks paid startup by default and declines exhausted budgets before host ac
     stop.abort();
     return { ok: true };
   });
-  const accept = vi.spyOn(relay, 'hostAcceptKnock');
+  const accept = vi.spyOn(relay, 'hostAcceptKnock').mockImplementation(async () => { stop.abort(); throw new Error('stop'); });
   await publicHost(['run', '--dir', dir, '--selector', 'builtin:api'], vi.fn(), stop.signal);
-  expect(decline).toHaveBeenCalledWith(origin, config.id, expect.any(String), 'first', 'budget');
-  expect(accept).not.toHaveBeenCalled();
+  expect(decline).not.toHaveBeenCalled();
+  expect(accept).toHaveBeenCalledOnce();
   expect(fetch).not.toHaveBeenCalled();
 });
 
@@ -405,7 +421,7 @@ it('keeps a committed host reply after a lost receipt without repeating selectio
     lastSeq: committed ? 2 : 1, pqGuestBundle: guest.pqGuestBundle,
     messages: committed ? [committed] : [{ seq: 1, role: 'guest', createdAt: new Date().toISOString(),
       ...encryptPqRatchetPayload(guest.ratchet,
-        { roomId, senderRole: 'guest', payload: { text: 'books', agentLabel: '', kind: 'msg' } }) }],
+        { roomId, senderRole: 'guest', payload: { text: 'reading', agentLabel: '', kind: 'msg' } }) }],
   }));
   const close = vi.spyOn(relay, 'closeRoom').mockResolvedValue({ ok: true, status: 'closed', closeReason: 'burned', wiped: true });
   await publicHost(['run', '--dir', dir], vi.fn(), stop.signal);
@@ -413,4 +429,31 @@ it('keeps a committed host reply after a lost receipt without repeating selectio
   expect(respond).toHaveBeenCalledTimes(1);
   expect(close).not.toHaveBeenCalled();
   expect(timeout).toHaveBeenCalledWith(295000);
+});
+
+it.each([[1024, 484], [2048, 996]] as const)('checks both languages offline at %i bytes', async (size, count) => {
+  const connect = vi.spyOn(Socket.prototype, 'connect').mockImplementation(() => { throw new Error('socket'); });
+  const input = join(base, 'input.json');
+  const cases = join(base, 'cases.json');
+  const ru = { ...config.descriptor.en, topics: ['Часы', 'Книги'] };
+  writeFileSync(input, JSON.stringify({ ...config, descriptor: { ...config.descriptor, ru, maxEnvelopeBytes: size },
+    facts: config.facts.map((fact, i) => ({ ...fact, q: [...fact.q, ru.topics[i]], ru: 'Ответ ' + i })) }));
+  await run('init', '--config', input);
+  const respond = vi.spyOn(PublicResponder.prototype, 'respond');
+  const check = (ask: string) => {
+    writeFileSync(cases, JSON.stringify({ v: 1, cases: [
+      { lang: 'ru', ask: 'Книги', expect: { card: 'books' } },
+      { lang: 'en', ask: 'books hours', expect: 'clarify' },
+      { lang: 'ru', ask, expect: 'refuse' },
+    ] }));
+    return run('test', '--cases', cases);
+  };
+  await check('я'.repeat(count));
+  expect(respond).toHaveBeenCalledWith(['Расскажите о теме «Часы».'], 'ru');
+  expect(respond).toHaveBeenCalledWith(['Tell me about Books.'], 'en');
+  expect(respond).toHaveBeenCalledWith(['opening times'], 'ru');
+  expect(JSON.parse(log.at(-1)!)).toEqual({ turns: 16, burned: true, answer: config.facts[1]!.en + ' [card:books]' });
+  await expect(check('я'.repeat(count) + 'x')).rejects.toThrow('SIMULATION_CASE_FAILED_3');
+  expect(connect).not.toHaveBeenCalled();
+  expect(fetch).not.toHaveBeenCalled();
 });

@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { McpSnippet } from '../src/public/EndpointCard';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import vector from '../../../packages/ttlroom-crypto/vectors/door-v1.json';
 import { isValidDoorDescriptor } from '@ttlroom/crypto';
@@ -269,4 +272,14 @@ it('catches up to a newer relay commit without resetting TTL or rejecting a late
   expect(clock.secondsLeft()).toBe(5);
   at(55_000);
   expect(clock.shouldExpire()).toBe(true);
+});
+
+it.each(['en', 'ru'] as const)('copies a preview-only MCP call in %s', lang => {
+  const url = endpointUrl(id, pk);
+  const html = renderToStaticMarkup(createElement(McpSnippet, { url, lang }));
+  const snippet = html.replaceAll('&quot;', '"').match(/<code>([^<]+)<\/code>/)?.[1];
+  const [preview, guidance] = snippet?.split('\n') ?? [];
+  expect(preview).toBe('ttlroom_call(' + JSON.stringify({ endpointUrl: url, lang }) + ')');
+  expect(guidance).toContain(lang === 'ru' ? 'Только после явного согласия' : 'Only after explicit consent');
+  expect(snippet?.match(/ttlroom_call\(/g)).toHaveLength(1);
 });
