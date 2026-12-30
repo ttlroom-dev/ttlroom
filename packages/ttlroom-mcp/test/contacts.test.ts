@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { it, vi, expect, onTestFinished } from 'vitest';
 import { generateDoorNonce } from '@ttlroom/crypto';
 import * as c from '@ttlroom/crypto/node';
@@ -408,4 +410,10 @@ it('reconciles same-generation contention, then withdraws a live listener on rev
     manager.stop();
     vi.useRealTimers();
   }
+});
+
+it.each(['-h', '--help'])('prints contacts %s without a terminal or vault', flag => {
+  const cli = fileURLToPath(new URL('../dist/cli.mjs', import.meta.url));
+  expect(execFileSync(process.execPath, [cli, 'contacts', flag], { encoding: 'utf8' }))
+    .toContain('ttlroom-mcp contacts list');
 });

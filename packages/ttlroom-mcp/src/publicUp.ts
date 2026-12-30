@@ -285,7 +285,10 @@ export async function publicUp(flags: string[], print: (line: string) => void, s
   if (edit && status.updateLocked) {
     // A pending long poll can take 25 seconds. Keep admission locked until the running handler acknowledges.
     const deadline = Date.now() + 30_000;
+    let waiting = false;
     while (hostRunning(dir) && (!checkFile(path('serving')) || readHostFile(path('serving')) !== snapshotId(host))) {
+      if (!waiting) console.error('Waiting for running host to apply updated card...');
+      waiting = true;
       if (Date.now() >= deadline) throw new HostError('RELOAD_UNCONFIRMED');
       await delay(200, undefined, { signal });
     }

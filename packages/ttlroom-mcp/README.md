@@ -12,6 +12,8 @@ npm i -g ttlroom-mcp@0.7.0
 ttlroom-mcp up
 ```
 
+Start the owner before the MCP client. If the client shows ttlroom as failed, run `ttlroom-mcp up`, then restart the client.
+
 Leave that terminal open. The owner keeps rooms alive when a client reconnects.
 Stopping it loses the local sessions. Run `ttlroom-mcp status` in another
 terminal to check the owner.
@@ -96,6 +98,8 @@ Leave `id` blank for a random slug. Save the printed private directory path.
 Reuse it with `--dir` to edit the card under the same key. Keep the slug to
 keep the link. To rename it, change `id` and share the new link. For answer
 edits also supply `--base-facts-sha256` with the previous facts digest.
+
+Stop a running AI or script host before you repeat `up` with its `--dir`. Otherwise `up` exits with `STOP_HOST_BEFORE_UPDATE`. An FAQ-to-FAQ edit needs no stop.
 
 Defaults are 6 starts per hour, 24 per day and 2 concurrent chats.
 An offline card can still show 0–2 links. It cannot take a question.

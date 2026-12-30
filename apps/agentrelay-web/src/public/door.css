@@ -681,4 +681,14 @@ body:has(.door) {
 .door-copy code { white-space: pre-wrap; }
 .door-create { display: block; margin: 24px auto; text-align: center; }
 .door-studio summary { cursor: pointer; padding-block: 12px; }
-.door-studio button[aria-pressed=true] { font-weight: 650; }
+.door-studio :not(.door-segment) > button[aria-pressed=true] {
+  font-weight: 650;
+  background: var(--ttl-ink);
+  color: var(--ttl-paper);
+  border-color: var(--ttl-ink);
+}
+.door-studio :not(.door-segment) > button[aria-pressed=true]:hover:enabled {
+  background: var(--ttl-ink);
+  color: var(--ttl-paper);
+  opacity: 0.9;
+}

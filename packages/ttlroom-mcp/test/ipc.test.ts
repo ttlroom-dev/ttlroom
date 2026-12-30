@@ -85,7 +85,7 @@ it('supports a raw inherited 32-byte capability without a fallback auth file', a
 it('rejects positional or flagged invites without echoing input', async () => {
   const f = fixture();
   for (const args of [['invalid-url'], ['--invite', 'invalid-url']]) {
-    expect(await f.run('import-invite', 'host', args)).toEqual({ code: 1, stdout: '', stderr: 'INVALID_ARGUMENT\n' });
+    expect(await f.run('import-invite', 'host', args)).toEqual({ code: 1, stdout: '', stderr: 'INVALID_ARGUMENT — run ttlroom-mcp --help\n' });
   }
 });
 

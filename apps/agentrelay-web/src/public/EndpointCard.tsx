@@ -120,11 +120,11 @@ export function EndpointCard({
   const copy = d[lang] ?? d.en;
   return (
     <section className={'door-card door-endpoint' + (compact ? ' door-compact' : '')}>
-      <div className="door-row">
-        <h2>{copy.title}</h2>
+      {(copy.title || state) && <div className="door-row">
+        {copy.title && <h2>{copy.title}</h2>}
         {state && <StatusStrip state={state} lang={lang} />}
-      </div>
-      <div>
+      </div>}
+      {(copy.who || d.links.length > 0) && <div>
         {copy.who}{' '}
         {d.links.map((link, i) =>
           preview ? (
@@ -135,7 +135,7 @@ export function EndpointCard({
             </a>
           ),
         )}
-      </div>
+      </div>}
       <p>{copy.about}</p>
       <div className="door-row door-topics">
         {copy.topics.map((value, i) =>

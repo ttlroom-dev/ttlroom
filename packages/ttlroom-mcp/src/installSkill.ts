@@ -117,6 +117,8 @@ export function getMainHelpText(): string {
     '  ttlroom-mcp service install|status|uninstall [--profile default]',
     '  ttlroom-mcp service uninstall --stop       Stop the service and discard its in-memory rooms',
     '  ttlroom-mcp bridge --managed [--profile default]',
+    '  ttlroom-mcp public-host --help',
+    '  ttlroom-mcp contacts --help',
     '  ttlroom-mcp watch | contacts | public-host | import-invite | export-invite',
     '  ttlroom-mcp install-skill [options]        Install the canonical TTLRoom Agent Skill',
     '  ttlroom-mcp --help | -h                    Show this help message',

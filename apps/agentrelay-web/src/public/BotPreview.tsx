@@ -9,11 +9,13 @@ export function BotPreview({
   lang,
   descriptor,
   facts,
+  cards,
   usable,
 }: {
   lang: Locale;
   descriptor: DoorDescriptor;
   facts: Fact[];
+  cards: boolean;
   usable: boolean;
 }) {
   const ru = lang === 'ru';
@@ -40,11 +42,17 @@ export function BotPreview({
         }}
       />
       <p>{disclosure(descriptor, ru)}</p>
-      {descriptor.mode !== 'faq' ? <p>{ru
+      {!cards ? <>
+      <p>{ru
         ? 'Ответы появятся после запуска на вашем хосте. Предпросмотр не вызывает модель или скрипт.'
-        : 'Live replies come from your configured provider or script on your host. Preview makes no calls.'}</p> :
+        : 'Live replies come from your configured provider or script on your host. Preview makes no calls.'}</p>
+      {question && <output aria-live="polite">{ru ? 'Гость отправит: ' : 'Visitor sends: '}{question}</output>}
+      </> :
       <section className="door-card">
         <h3>{ru ? 'Проверка без сети и расхода лимита' : 'Offline tester · no quota used'}</h3>
+        {descriptor.mode === 'api' && <p>{ru
+          ? 'Совпадение отправляется как есть. Если совпадения нет, ИИ выбирает из этих карточек.'
+          : 'A match here is sent as is. On a miss, the AI picks from these cards.'}</p>}
         <div className="door-row">
           {['EN', 'RU'].map((code) => (
             <button

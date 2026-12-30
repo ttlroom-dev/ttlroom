@@ -12,6 +12,15 @@ const CANONICAL_SKILL_V3_SHA256 =
   '92656a2a52f9fdd820dbcddb007b42c33395f6cb31fd6014cbf1014bab63d88e';
 
 describe('ttlroom-mcp canonical SKILL.md v3 & README.md custody wording', () => {
+  it('keeps public bot update instructions identical across both READMEs', () => {
+    const section = (file: string) => fs.readFileSync(path.join(PKG_ROOT, file), 'utf8')
+      .split('## Your public bot')[1]?.split('\n## ')[0];
+    const instructions = section('README.md');
+    expect(instructions).toContain('STOP_HOST_BEFORE_UPDATE');
+    expect(section(fs.existsSync(path.join(PKG_ROOT, '../../docs/public/README.md'))
+      ? '../../docs/public/README.md' : '../../README.md')).toBe(instructions);
+  });
+
   it('defines a prepublishOnly release guard', () => {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(PKG_ROOT, 'package.json'), 'utf8'));
     expect(scripts.prepublishOnly).toMatch(/\S/);

@@ -120,6 +120,11 @@ export function attachContacts(owner: {
   return manager;
 }
 
+export const contactsHelp = [
+  'ttlroom-mcp contacts list | doctor | migrate',
+  'ttlroom-mcp contacts pair | invite | policy | approve-call | pause | resume | revoke <alias>',
+].join('\n');
+
 export async function contactCli(args: string[]) {
   trustedTerminal();
   const {

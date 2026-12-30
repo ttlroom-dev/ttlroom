@@ -27,8 +27,8 @@ it('keeps wake disabled by default and validates adapter, target, executable and
   ]) expect(() => parseWakeOptions(flags)).toThrow('INVALID_ARGUMENT');
   const f = fixture();
   expect((await f.run('watch', 'bad', ['--wake-adapter', 'orca', '--wake-target', 'bad'])).stderr)
-    .toBe('INVALID_ARGUMENT\n');
-  expect((await f.run('status', 'bad', ['--wake-command', '/bin/false'])).stderr).toBe('INVALID_ARGUMENT\n');
+    .toBe('INVALID_ARGUMENT — run ttlroom-mcp --help\n');
+  expect((await f.run('status', 'bad', ['--wake-command', '/bin/false'])).stderr).toBe('INVALID_ARGUMENT — run ttlroom-mcp --help\n');
 });
 
 it.each(['exec', 'orca'] as const)('delivers %s with exact argv, a fixed environment and no child diagnostics', async kind => {

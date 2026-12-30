@@ -504,7 +504,8 @@ function parseLocalConfig(source: string) {
 }
 
 export async function publicHost(args: string[], print: (line: string) => void = console.log, signal?: AbortSignal): Promise<void> {
-  const [command, ...flags] = args;
+  const [first, ...flags] = args;
+  const command = first === '-h' ? '--help' : first;
   if (command === 'validate') {
     const { values } = parseArgs({ args: flags, options: { config: { type: 'string' } } });
     if (!values.config) throw new HostError('INVALID_ARGUMENT');
@@ -548,6 +549,7 @@ export async function publicHost(args: string[], print: (line: string) => void =
   if (command === 'apply-facts') return applyApproved(flags);
   if (command === '--help') return print([
     'ttlroom-mcp public-host validate --config <file> | up --config <file> [--dir <new-path>] [--invite-fd <n>] [--selector exec:<path>]',
+    'Set "id" in endpoint.json and repeat up with the same --dir to rename a bot link.',
     'up runs in the foreground unless --register-only. Updates to answers require --base-facts-sha256 <hash>.',
     'service install|status|uninstall --profile <id> [--dir <path>] [--selector exec:<path>] (dedicated Linux user, stable installation)',
     'ttlroom-mcp public-host <init|check|test|run|status|pause|resume|burn|rotate-key> --dir <path> [--origin <url>]',
@@ -673,5 +675,16 @@ export async function publicHost(args: string[], print: (line: string) => void =
 }
 
 export function hostErrorMessage(error: unknown): string {
-  return error instanceof HostError ? error.message : error instanceof RelayHttpError ? error.code : 'PUBLIC_HOST_FAILED';
+  const code = error instanceof TypeError && 'code' in error && String(error.code).startsWith('ERR_PARSE_ARGS')
+    ? 'INVALID_ARGUMENT'
+    : error instanceof HostError ? error.message : error instanceof RelayHttpError ? error.code : 'PUBLIC_HOST_FAILED';
+  const hints = new Map([
+    ['INVALID_ARGUMENT', 'run ttlroom-mcp public-host --help'],
+    ['STOP_HOST_BEFORE_UPDATE', 'stop the host that uses this --dir, repeat up, then start it again'],
+    ['SELECTOR_REQUIRED', 'add --selector exec:/absolute/path/to/responder'],
+    ['STALE_BASE', 'pass --base-facts-sha256 with the factsSha256 from the previous up'],
+    ['UNSAFE_HOST_ENVIRONMENT', 'use a plain terminal as a non-root user outside agent sessions, with Node 24.7.0 or later'],
+  ]);
+  const hint = hints.get(code);
+  return hint ? code + ' — ' + hint : code;
 }

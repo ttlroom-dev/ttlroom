@@ -7,8 +7,8 @@ import { doorPolicyHashSync, verifyDoor } from '@ttlroom/crypto/node';
 import { doorPolicyPreimage } from '@ttlroom/crypto';
 import { draftConfig, parseFaqDraft, renderFaqDraft, validateFaqDraft } from '../src/faqDraft.js';
 import { factsSha256 } from '../src/publicDigest.js';
-import { publicHost } from '../src/publicHost.js';
-import { acquirePublishLock } from '../src/publicLedger.js';
+import { hostErrorMessage, publicHost } from '../src/publicHost.js';
+import { acquirePublishLock, HostError } from '../src/publicLedger.js';
 import { parseHostConfig } from '../src/publicResponder.js';
 import { publicUp } from '../src/publicUp.js';
 import { TTLRoomRelayClient, type SignedPublicCard } from '../src/relayClient.js';
@@ -434,4 +434,16 @@ it.each(['api', 'custom'])('passes the verified %s selector into the isolated se
   const unit = readFileSync(join(root, 'config/systemd/user/ttlroom-public-' + base.id + '.service'), 'utf8');
   expect(unit).toContain('--selector ' + selector);
   expect(unit).not.toContain('TTLROOM_PROVIDER_HARD_CAP_CONFIRMED');
+});
+
+it('explains host flags and recovery without printing bad input', async () => {
+  const print = vi.fn();
+  await publicHost(['-h'], print);
+  expect(print).toHaveBeenCalledWith(expect.stringContaining('rename a bot link'));
+  const error = await publicHost(['validate', '--unknown']).catch(error => error);
+  expect(hostErrorMessage(error)).toBe('INVALID_ARGUMENT — run ttlroom-mcp public-host --help');
+  expect(hostErrorMessage(new HostError('STOP_HOST_BEFORE_UPDATE'))).toContain('stop the host');
+  expect(hostErrorMessage(new HostError('STALE_BASE'))).toContain('--base-facts-sha256');
+  expect(hostErrorMessage(new HostError('SELECTOR_REQUIRED'))).toContain('--selector exec:');
+  expect(hostErrorMessage(new HostError('UNSAFE_HOST_ENVIRONMENT'))).toContain('non-root');
 });

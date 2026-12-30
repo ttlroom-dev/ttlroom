@@ -318,7 +318,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
   const [preserved, setPreserved] = useState('');
   const [legacyOrder, setLegacyOrder] = useState<string[]>();
   const [save, setSave] = useState(false);
-  const [storageError, setStorageError] = useState(false);
+  const [storageError, setStorageError] = useState<boolean | 'empty'>(false);
   const [reviewed, setReviewed] = useState('');
   const [reviewedRu, setReviewedRu] = useState('');
   function edit(row: Row, patch: Partial<Row>) {
@@ -548,6 +548,9 @@ export function AgentConnect({ lang }: { lang: Locale }) {
       }
     }
   }
+  const incompleteNote = !cards && rows.find((row, i) =>
+    (row.answer.trim() || (bilingual && row.answerRu.trim())) &&
+    (!facts[i]!.en || (bilingual && !facts[i]!.ru)));
   const problem = !clean(d.operatorName) || /^example studio$/i.test(clean(d.operatorName))
     ? ru ? 'Укажите настоящего оператора.' : 'Enter the actual operator name.'
     : clean(d.en.title).length < 3 ? ru ? 'Введите название от 3 знаков.' : 'Enter a title of at least 3 characters.'
@@ -561,6 +564,9 @@ export function AgentConnect({ lang }: { lang: Locale }) {
     : cards && missing ? (ru ? 'Добавьте ответ по теме «' + missing.topic + '».' : 'Write an answer for ' + missing.topic)
     : cards && rows.some(row => approval(row, bilingual) !== row.answeredTopic || (bilingual && approval(row, bilingual) !== row.approvedRu))
       ? ru ? 'Подтвердите ответы после изменения темы.' : 'Reapprove answers after changing a topic.'
+    : incompleteNote ? ru
+      ? `Заполните и подтвердите заметку по теме «${incompleteNote.topic}» или очистите её.`
+      : `Complete and reapprove the note for ${incompleteNote.topic}, or clear it.`
     : '';
   let valid = !problem && usable && new TextEncoder().encode(config).length <= 65536;
   if (valid) {
@@ -590,6 +596,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
   function restore() {
     try {
       const text = sessionStorage.getItem('ttlroom:studio');
+      if (text === null) return setStorageError('empty');
       if (!text || publicSecret(text)) throw Error();
       const saved = JSON.parse(text);
       const textFields = (copy: Record<string, unknown>) =>
@@ -767,7 +774,9 @@ export function AgentConnect({ lang }: { lang: Locale }) {
             {ru ? 'Сохранять черновик в этой вкладке' : 'Save draft in this tab'}
           </label>
           <button onClick={restore}>{ru ? 'Восстановить из вкладки' : 'Restore from tab'}</button>
-          {storageError && (
+          {storageError === 'empty' ? (
+            <p role="status">{ru ? 'В этой вкладке нет сохранённого черновика.' : 'No saved draft in this tab.'}</p>
+          ) : storageError && (
             <p role="alert">
               {ru
                 ? 'Не удалось сохранить или открыть черновик. Проверьте размер и удалите секреты.'
@@ -808,7 +817,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
             <p role="alert">
               {importError} ·{' '}
               {ru
-                ? 'Формат не поддерживается. Черновик сохранён.'
+                ? 'Формат не поддерживается. Черновик не изменён.'
                 : 'Unsupported studio file. Draft unchanged.'}
             </p>
           )}
@@ -821,7 +830,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
             <input value={id} onChange={(e) => setId(e.target.value)} maxLength={32} />
           </label>
           <label>
-            {ru ? 'Владелец' : 'Operator'}
+            {ru ? 'Оператор' : 'Operator'}
             <input
               maxLength={60}
               placeholder={ru ? 'Имя или организация' : 'Name or organization'}
@@ -866,8 +875,10 @@ export function AgentConnect({ lang }: { lang: Locale }) {
             {!cards ? (ru ? 'Необязательные публичные заметки' : 'Optional public notes') : ru ? 'Карточки' : 'Fact cards'} · {rows.length}/60
           </h3>
           <p>
-            {ru
-              ? 'Выберите 2–4 темы. После смены названия заново подтвердите ответы.'
+            {!cards ? (ru
+              ? 'Темы показаны на карточке как кнопки (2–4). Заметки необязательны. После смены названия темы подтвердите заметку заново.'
+              : 'Topics appear as chips on the card (2–4). Notes are optional. Reapprove a note after renaming its topic.')
+              : ru ? 'Выберите 2–4 темы. После смены названия заново подтвердите ответы.'
               : 'Select 2–4 topics. Reapprove answers after renaming a topic.'}{' '}
             ({chips.length}/4)
           </p>
@@ -901,7 +912,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
                       />
                     </label>
                     <label>
-                      {ru ? 'Готовый ответ' : 'Approved answer'} · {locale.toUpperCase()}
+                      {cards ? (ru ? 'Готовый ответ' : 'Approved answer') : (ru ? 'Публичная заметка' : 'Public note')} · {locale.toUpperCase()}
                       <textarea
                         rows={2}
                         autoComplete="off"
@@ -992,7 +1003,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
               {ru ? 'Добавить тему' : 'Add topic'}
             </button>
             <button disabled={rows.length >= 60} onClick={() => add(false)}>
-              {ru ? 'Добавить карточку' : 'Add card'}
+              {cards ? (ru ? 'Добавить карточку' : 'Add card') : (ru ? 'Добавить заметку' : 'Add note')}
             </button>
           </div>
           <h3>{ru ? 'Лимиты' : 'Budget'}</h3>
@@ -1037,7 +1048,7 @@ export function AgentConnect({ lang }: { lang: Locale }) {
             {ru ? 'Приостановить доступ или сжечь комнаты — ttlroom-mcp public-host pause|burn --dir' : 'Pause or burn with ttlroom-mcp public-host pause|burn --dir'}
           </div>
         </section>
-        <BotPreview lang={lang} descriptor={descriptor} facts={facts} usable={usable} />
+        <BotPreview lang={lang} descriptor={descriptor} facts={facts} cards={cards} usable={usable} />
       </div>
       <section className="door-card">
         <h2>{ru ? '3. Запустить и поделиться' : '3. Launch and share'}</h2>
@@ -1090,6 +1101,9 @@ export function AgentConnect({ lang }: { lang: Locale }) {
           {ru
             ? 'Укажите путь к файлу. Сохраните назначенное имя, ссылку возврата в Studio и путь --dir из терминала. При правках и переименовании повторите команду с тем же --dir.'
             : 'Choose the file path. Save the assigned name, Studio return link and printed --dir. For edits or a rename, repeat with that same --dir.'}{' '}
+          {d.mode !== 'faq' && (ru
+            ? 'Перед повтором команды остановите запущенный хост. Затем запустите его снова. '
+            : 'Stop the running host before you repeat the command. Start it again after. ')}
           <a href="/mcp">{ru ? 'Установка' : 'Installation'}</a>
         </p>
         {d.mode === 'api' && local && !apiProblem && <>

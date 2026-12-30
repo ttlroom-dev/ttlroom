@@ -53,8 +53,9 @@ async function main() {
       return;
     }
     if (command === 'contacts') {
-      const { contactCli } = await import('./contactCli.js');
+      const { contactCli, contactsHelp } = await import('./contactCli.js');
       const args = process.argv.slice(3);
+      if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) return console.log(contactsHelp);
       const index = args.findIndex(a => a === '--profile' || a.startsWith('--profile='));
       const profile = profileName(index < 0 ? undefined : args[index] === '--profile'
         ? args[index + 1] ?? '' : args[index]!.slice(10));
@@ -102,6 +103,7 @@ async function main() {
     if (!(error instanceof IpcError || error instanceof PathError || error instanceof ServiceError)) throw error;
     const code = /^[A-Z_]+$/.test(error.message) ? error.message : 'COMMAND_FAILED';
     const hint = code === 'INVALID_PROFILE' ? ' — choose a valid profile. Run ttlroom-mcp status --profile default'
+      : code === 'INVALID_ARGUMENT' ? ' — run ttlroom-mcp --help'
       : code === 'CONTACT_PATH_CONFLICT' ? ' — two contact stores exist. Run ttlroom-mcp doctor'
       : code === 'UNSAFE_DIRECTORY' || code === 'UNSAFE_FILE' ? ' — verify permissions with ttlroom-mcp doctor'
       : code === 'OWNER_RUNNING' ? ' — leave the owner running. Inspect with ttlroom-mcp status'
